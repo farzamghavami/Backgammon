@@ -1,0 +1,6 @@
+{
+  "name": "تخته نرد",
+  "description": "امکان بازی به صورت آفلاین و آنلاین با قابلیت ساخت میز به صورت عمومی و خصوصی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

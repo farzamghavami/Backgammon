@@ -1,0 +1,230 @@
+@import "tailwindcss";
+
+@custom-variant mobile-landscape (@media (orientation: landscape) and (max-height: 540px));
+
+@theme {
+  --font-display: "Lalezar", "Vazirmatn", system-ui, sans-serif;
+  --font-sans: "Vazirmatn", system-ui, -apple-system, sans-serif;
+  --color-walnut-950: #140D09;
+  --color-walnut-900: #18110C;
+  --color-walnut-850: #211711;
+  --color-walnut-800: #2A1E17;
+  --color-walnut-700: #3B281E;
+  --color-walnut-600: #52392B;
+  --color-brass-300: #E6C78A;
+  --color-brass-400: #D7B068;
+  --color-brass-500: #C99A49;
+  --color-brass-600: #9E742D;
+  --color-ivory-100: #FAF5EC;
+  --color-ivory-200: #F2E7D5;
+  --color-ivory-300: #E5D4B7;
+  --color-crimson-700: #7A241E;
+  --color-crimson-800: #5E1B16;
+  --color-teal-800: #1F3938;
+  --color-teal-900: #162928;
+  --color-emerald-500: #2E8B57;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #18110C;
+    color: #F5EFE6;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    touch-action: manipulation;
+  }
+
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+.px-safe {
+  padding-left: max(0.5rem, env(safe-area-inset-left));
+  padding-right: max(0.5rem, env(safe-area-inset-right));
+}
+
+.tabular-nums-fa {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Authentic Iranian Khatamkari mosaic frame fallback + lacquered sheen */
+.khatam-border-pattern {
+  background-color: #2A1810;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(215, 176, 104, 0.28) 0px,
+      rgba(215, 176, 104, 0.28) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(230, 199, 138, 0.22) 0px,
+      rgba(230, 199, 138, 0.22) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    linear-gradient(135deg, #2B1A12 0%, #3F271B 50%, #24150E 100%);
+}
+
+/* Clean, calm Iranian lacquered honey-maple / light walnut wood playing bed (zero clutter) */
+.persian-wood-bed {
+  background-color: #d6b689;
+  background-image:
+    radial-gradient(ellipse at 50% 45%, rgba(255, 244, 222, 0.22) 0%, rgba(122, 74, 34, 0.14) 100%),
+    repeating-linear-gradient(
+      178deg,
+      rgba(128, 78, 36, 0.045) 0px,
+      rgba(128, 78, 36, 0.045) 2px,
+      transparent 2px,
+      transparent 9px
+    ),
+    repeating-linear-gradient(
+      181deg,
+      rgba(255, 240, 212, 0.05) 0px,
+      rgba(255, 240, 212, 0.05) 3px,
+      transparent 3px,
+      transparent 14px
+    ),
+    linear-gradient(180deg, #d9bc92 0%, #dfc49b 50%, #d3b182 100%);
+  box-shadow:
+    inset 0 0 22px rgba(34, 17, 7, 0.42),
+    inset 0 1px 0 rgba(255, 238, 204, 0.25);
+}
+
+/* Tactile dice roll animation (compositor-only GPU transform + opacity) */
+@keyframes dice-tumble {
+  0% {
+    transform: translate3d(0, -14px, 0) rotate(-145deg) scale(0.84);
+    opacity: 0.72;
+  }
+  42% {
+    transform: translate3d(0, 3px, 0) rotate(16deg) scale(1.06);
+    opacity: 1;
+  }
+  72% {
+    transform: translate3d(0, -3px, 0) rotate(-6deg) scale(0.98);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-dice-tumble {
+  animation: dice-tumble 290ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes subtle-pop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.92);
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-subtle-pop {
+  animation: subtle-pop 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Silky single-curve checker glide (outer X/Y slide, zero midpoint velocity kink) */
+@keyframes checker-slide {
+  0% {
+    transform: translate3d(var(--start-x), var(--start-y), 0) translate(-50%, -50%);
+  }
+  100% {
+    transform: translate3d(var(--end-x), var(--end-y), 0) translate(-50%, -50%);
+  }
+}
+
+.animate-checker-slide {
+  animation-name: checker-slide;
+  animation-timing-function: cubic-bezier(0.2, 0.9, 0.25, 1);
+  animation-fill-mode: both;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+/* Smooth physical gravity lift arc with gentle magnetic settle */
+@keyframes checker-arc {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    animation-timing-function: cubic-bezier(0.22, 0.78, 0.36, 1);
+  }
+  44% {
+    transform: translate3d(0, var(--arc-lift), 0) scale(1.13);
+    animation-timing-function: cubic-bezier(0.55, 0.08, 0.72, 0.94);
+  }
+  88% {
+    transform: translate3d(0, 0, 0) scale(0.985);
+    animation-timing-function: ease-out;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-checker-arc {
+  animation-name: checker-arc;
+  animation-fill-mode: both;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+@keyframes landing-ring {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0.75);
+    opacity: 0.75;
+  }
+  65% {
+    transform: translate3d(-50%, -50%, 0) scale(1.32);
+    opacity: 0.28;
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(1.52);
+    opacity: 0;
+  }
+}
+
+.animate-landing-ring {
+  animation-name: landing-ring;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-fill-mode: both;
+  will-change: transform, opacity;
+}
+
+.board-contain {
+  contain: layout style;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dice-tumble,
+  .animate-subtle-pop,
+  .animate-checker-slide,
+  .animate-checker-arc,
+  .animate-landing-ring {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Public player profile and rating statistics for the online Backgammon leaderboard (contains no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "rating": {
+          "type": "number"
+        },
+        "wins": {
+          "type": "number"
+        },
+        "losses": {
+          "type": "number"
+        },
+        "gamesPlayed": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "rating",
+        "wins",
+        "losses",
+        "gamesPlayed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Online Backgammon multiplayer room holding match configuration, participants, and synchronized board state.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "lobbyState": {
+          "type": "string",
+          "enum": ["public_waiting", "private_waiting", "playing", "finished"]
+        },
+        "targetScore": {
+          "type": "number"
+        },
+        "useDoublingCube": {
+          "type": "boolean"
+        },
+        "whiteUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "whiteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "blackUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "blackName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "points": {
+          "type": "array",
+          "description": "24-element integer array representing checkers on points 1..24 (+ white, - black)."
+        },
+        "barWhite": {
+          "type": "number"
+        },
+        "barBlack": {
+          "type": "number"
+        },
+        "borneOffWhite": {
+          "type": "number"
+        },
+        "borneOffBlack": {
+          "type": "number"
+        },
+        "turn": {
+          "type": "string",
+          "enum": ["white", "black"]
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["rolling", "moving", "double_offered", "round_over", "match_over"]
+        },
+        "dice": {
+          "type": "array",
+          "description": "Current rolled dice pair (0 to 2 integers between 1 and 6)."
+        },
+        "remainingDice": {
+          "type": "array",
+          "description": "Remaining playable dice values (0 to 4 integers)."
+        },
+        "cubeValue": {
+          "type": "number"
+        },
+        "cubeOwner": {
+          "type": "string",
+          "enum": ["center", "white", "black"]
+        },
+        "doubleOfferedBy": {
+          "type": "string",
+          "enum": ["none", "white", "black"]
+        },
+        "scoreWhite": {
+          "type": "number"
+        },
+        "scoreBlack": {
+          "type": "number"
+        },
+        "roundNumber": {
+          "type": "number"
+        },
+        "crawfordUsed": {
+          "type": "boolean"
+        },
+        "isCrawfordGame": {
+          "type": "boolean"
+        },
+        "lastRoundWinner": {
+          "type": "string",
+          "enum": ["none", "white", "black"]
+        },
+        "lastRoundPoints": {
+          "type": "number"
+        },
+        "lastWinType": {
+          "type": "string",
+          "enum": ["none", "normal", "gammon", "backgammon", "resign", "drop"]
+        },
+        "matchWinner": {
+          "type": "string",
+          "enum": ["none", "white", "black"]
+        },
+        "lastActionNote": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomCode",
+        "isPublic",
+        "lobbyState",
+        "targetScore",
+        "useDoublingCube",
+        "whiteUid",
+        "whiteName",
+        "blackUid",
+        "blackName",
+        "points",
+        "barWhite",
+        "barBlack",
+        "borneOffWhite",
+        "borneOffBlack",
+        "turn",
+        "phase",
+        "dice",
+        "remainingDice",
+        "cubeValue",
+        "cubeOwner",
+        "doubleOfferedBy",
+        "scoreWhite",
+        "scoreBlack",
+        "roundNumber",
+        "crawfordUsed",
+        "isCrawfordGame",
+        "lastRoundWinner",
+        "lastRoundPoints",
+        "lastWinType",
+        "matchWinner",
+        "lastActionNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Quick chat message or emoji reaction sent inside an online Backgammon room.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["chat", "emoji"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderUid", "senderName", "text", "kind", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Public player leaderboard profiles keyed by Firebase Auth UID (no PII)."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Online Backgammon rooms keyed by 6-character uppercase room invite code."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Live chat and emoji reactions for participants of a specific online Backgammon room."
+    }
+  }
+}

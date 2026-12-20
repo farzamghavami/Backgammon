@@ -1,0 +1,305 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'photoURL', 'rating',
+          'wins', 'losses', 'gamesPlayed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'rating',
+          'wins', 'losses', 'gamesPlayed', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.rating is number && data.rating >= 100 && data.rating <= 4000
+        && data.wins is number && data.wins >= 0 && data.wins <= 100000
+        && data.losses is number && data.losses >= 0 && data.losses <= 100000
+        && data.gamesPlayed is number && data.gamesPlayed == data.wins + data.losses
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameRoom(data, roomId) {
+      return data.keys().hasAll([
+          'roomCode', 'isPublic', 'lobbyState', 'targetScore', 'useDoublingCube',
+          'whiteUid', 'whiteName', 'blackUid', 'blackName',
+          'points', 'barWhite', 'barBlack', 'borneOffWhite', 'borneOffBlack',
+          'turn', 'phase', 'dice', 'remainingDice',
+          'cubeValue', 'cubeOwner', 'doubleOfferedBy',
+          'scoreWhite', 'scoreBlack', 'roundNumber',
+          'crawfordUsed', 'isCrawfordGame',
+          'lastRoundWinner', 'lastRoundPoints', 'lastWinType', 'matchWinner',
+          'lastActionNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode', 'isPublic', 'lobbyState', 'targetScore', 'useDoublingCube',
+          'whiteUid', 'whiteName', 'blackUid', 'blackName',
+          'points', 'barWhite', 'barBlack', 'borneOffWhite', 'borneOffBlack',
+          'turn', 'phase', 'dice', 'remainingDice',
+          'cubeValue', 'cubeOwner', 'doubleOfferedBy',
+          'scoreWhite', 'scoreBlack', 'roundNumber',
+          'crawfordUsed', 'isCrawfordGame',
+          'lastRoundWinner', 'lastRoundPoints', 'lastWinType', 'matchWinner',
+          'lastActionNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && data.roomCode == roomId
+        && data.isPublic is bool
+        && data.lobbyState in ['public_waiting', 'private_waiting', 'playing', 'finished']
+        && data.targetScore in [1, 3, 5, 7]
+        && data.useDoublingCube is bool
+        && isValidId(data.whiteUid)
+        && data.whiteName is string && data.whiteName.size() >= 1 && data.whiteName.size() <= 60
+        && data.blackUid is string && data.blackUid.size() <= 128
+        && data.blackName is string && data.blackName.size() <= 60
+        && data.points is list && data.points.size() == 24
+        && data.points[0] is number && data.points[23] is number
+        && data.barWhite is number && data.barWhite >= 0 && data.barWhite <= 15
+        && data.barBlack is number && data.barBlack >= 0 && data.barBlack <= 15
+        && data.borneOffWhite is number && data.borneOffWhite >= 0 && data.borneOffWhite <= 15
+        && data.borneOffBlack is number && data.borneOffBlack >= 0 && data.borneOffBlack <= 15
+        && data.turn in ['white', 'black']
+        && data.phase in ['rolling', 'moving', 'double_offered', 'round_over', 'match_over']
+        && data.dice is list && data.dice.size() <= 2
+        && (data.dice.size() == 0 || (data.dice[0] is number && data.dice[0] >= 1 && data.dice[0] <= 6))
+        && data.remainingDice is list && data.remainingDice.size() <= 4
+        && (data.remainingDice.size() == 0 || (data.remainingDice[0] is number && data.remainingDice[0] >= 1 && data.remainingDice[0] <= 6))
+        && data.cubeValue in [1, 2, 4, 8, 16, 32, 64]
+        && data.cubeOwner in ['center', 'white', 'black']
+        && data.doubleOfferedBy in ['none', 'white', 'black']
+        && data.scoreWhite is number && data.scoreWhite >= 0 && data.scoreWhite <= 200
+        && data.scoreBlack is number && data.scoreBlack >= 0 && data.scoreBlack <= 200
+        && data.roundNumber is number && data.roundNumber >= 1 && data.roundNumber <= 100
+        && data.crawfordUsed is bool
+        && data.isCrawfordGame is bool
+        && data.lastRoundWinner in ['none', 'white', 'black']
+        && data.lastRoundPoints is number && data.lastRoundPoints >= 0 && data.lastRoundPoints <= 192
+        && data.lastWinType in ['none', 'normal', 'gammon', 'backgammon', 'resign', 'drop']
+        && data.matchWinner in ['none', 'white', 'black']
+        && data.lastActionNote is string && data.lastActionNote.size() <= 140
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'text', 'kind', 'createdAt'])
+        && data.keys().hasOnly(['senderUid', 'senderName', 'text', 'kind', 'createdAt'])
+        && isValidId(data.senderUid)
+        && data.senderUid == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 160
+        && data.kind in ['chat', 'emoji']
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isRoomParticipant(roomData) {
+      return request.auth.uid == roomData.whiteUid
+        || (roomData.blackUid != '' && request.auth.uid == roomData.blackUid);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /profiles/{uid} (Public leaderboard stats, zero PII)
+    // -------------------------------------------------------------------------
+    match /profiles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+
+      // Enforces non-blanket query bound on rating (matches single-field index & QAR)
+      allow list: if isSignedIn() && existing().rating >= 0;
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidProfile(incoming(), uid)
+        && incoming().wins == 0
+        && incoming().losses == 0
+        && incoming().gamesPlayed == 0
+        && incoming().rating == 1000
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update display profile info
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          ||
+          // Action 2: Record completed match result (monotonic win/loss increment)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'wins', 'losses', 'gamesPlayed', 'updatedAt'])
+            && incoming().wins >= existing().wins
+            && incoming().losses >= existing().losses
+            && incoming().gamesPlayed == existing().gamesPlayed + 1
+            && incoming().rating >= existing().rating - 60
+            && incoming().rating <= existing().rating + 60
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /rooms/{roomId}
+    // -------------------------------------------------------------------------
+    match /rooms/{roomId} {
+      allow get: if isSignedIn()
+        && isValidRoomCode(roomId)
+        && (
+          resource == null
+          || existing().lobbyState in ['public_waiting', 'private_waiting']
+          || isRoomParticipant(existing())
+        );
+
+      allow list: if isSignedIn()
+        && (
+          existing().lobbyState == 'public_waiting'
+          || existing().whiteUid == request.auth.uid
+          || existing().blackUid == request.auth.uid
+        );
+
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidGameRoom(incoming(), roomId)
+        && incoming().whiteUid == request.auth.uid
+        && incoming().blackUid == ''
+        && incoming().blackName == ''
+        && incoming().lobbyState == (incoming().isPublic ? 'public_waiting' : 'private_waiting')
+        && incoming().scoreWhite == 0
+        && incoming().scoreBlack == 0
+        && incoming().roundNumber == 1
+        && incoming().matchWinner == 'none'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidGameRoom(incoming(), roomId)
+        // Terminal state lock: once finished, room cannot be mutated
+        && existing().lobbyState != 'finished'
+        // Immutable fields
+        && incoming().roomCode == existing().roomCode
+        && incoming().isPublic == existing().isPublic
+        && incoming().targetScore == existing().targetScore
+        && incoming().useDoublingCube == existing().useDoublingCube
+        && incoming().whiteUid == existing().whiteUid
+        && incoming().whiteName == existing().whiteName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Second player joins a waiting room
+          (
+            existing().lobbyState in ['public_waiting', 'private_waiting']
+            && existing().blackUid == ''
+            && request.auth.uid != existing().whiteUid
+            && incoming().blackUid == request.auth.uid
+            && isValidId(incoming().blackUid)
+            && incoming().blackName.size() >= 1
+            && incoming().lobbyState == 'playing'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'blackUid', 'blackName', 'lobbyState', 'lastActionNote', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Active participant updates gameplay / round / match state
+          (
+            existing().lobbyState == 'playing'
+            && isRoomParticipant(existing())
+            && incoming().blackUid == existing().blackUid
+            && incoming().blackName == existing().blackName
+            && (
+              incoming().lobbyState == 'playing'
+              || (
+                incoming().lobbyState == 'finished'
+                && incoming().phase == 'match_over'
+                && incoming().matchWinner in ['white', 'black']
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lobbyState', 'points', 'barWhite', 'barBlack', 'borneOffWhite', 'borneOffBlack',
+              'turn', 'phase', 'dice', 'remainingDice',
+              'cubeValue', 'cubeOwner', 'doubleOfferedBy',
+              'scoreWhite', 'scoreBlack', 'roundNumber',
+              'crawfordUsed', 'isCrawfordGame',
+              'lastRoundWinner', 'lastRoundPoints', 'lastWinType', 'matchWinner',
+              'lastActionNote', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && existing().whiteUid == request.auth.uid
+        && existing().lobbyState in ['public_waiting', 'private_waiting'];
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /rooms/{roomId}/messages/{messageId}
+      // Master Gate: Access strictly derived from parent room participants
+      // -----------------------------------------------------------------------
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomId)).data);
+
+        allow list: if isSignedIn()
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomId)).data);
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && isValidMessage(incoming())
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomId)).data);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+	"appId": "ir.takhtenard.app",
+	"appName": "تخته نرد",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#18110C",
+		"allowMixedContent": false
+	}
+}

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>تخته نرد</title>
+    <meta
+      name="description"
+      content="امکان بازی به صورت آفلاین و آنلاین با قابلیت ساخت میز به صورت عمومی و خصوصی"
+    />
+    <meta property="og:title" content="تخته نرد" />
+    <meta
+      property="og:description"
+      content="امکان بازی به صورت آفلاین و آنلاین با قابلیت ساخت میز به صورت عمومی و خصوصی"
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#18110C" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="تخته نرد" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Lalezar&family=Vazirmatn:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Lalezar&family=Vazirmatn:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <script>
+      // Lightweight polyfills for iOS 14-15 Safari before ES modules evaluate
+      if (!Object.hasOwn) {
+        Object.hasOwn = function (obj, prop) {
+          return Object.prototype.hasOwnProperty.call(obj, prop);
+        };
+      }
+      if (!Array.prototype.at) {
+        Array.prototype.at = function (n) {
+          var i = Math.trunc(n) || 0;
+          if (i < 0) i += this.length;
+          if (i < 0 || i >= this.length) return undefined;
+          return this[i];
+        };
+      }
+      if (!String.prototype.replaceAll) {
+        String.prototype.replaceAll = function (search, replacement) {
+          return this.split(search).join(replacement);
+        };
+      }
+      // Boot-failure recovery guard (triggers ONLY if React fails to mount due to stale cache/SW on iOS)
+      (function () {
+        var shown = false;
+        function showBootRecovery(errMsg) {
+          if (shown) return;
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+          shown = true;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#18110C;color:#F5EFE6;font-family:system-ui,-apple-system,sans-serif;direction:rtl;text-align:center;">' +
+            '<div style="max-width:360px;width:100%;background:#241913;border:1px solid rgba(201,154,73,0.35);border-radius:18px;padding:24px;">' +
+            '<h2 style="margin:0 0 10px;font-size:20px;color:#E6C78A;">مشکل در بارگذاری بازی</h2>' +
+            '<p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#D8CBB8;">احتمالاً حافظه موقت مرورگر قدیمی است. روی دکمه زیر بزنید تا بازی دوباره بارگذاری شود.</p>' +
+            '<button id="nard-hard-reload" style="width:100%;padding:12px 16px;border:none;border-radius:12px;background:#C99A49;color:#18110C;font-weight:700;font-size:14px;cursor:pointer;">پاک‌سازی کش و بارگذاری مجدد</button>' +
+            '</div></div>';
+          var btn = document.getElementById('nard-hard-reload');
+          if (btn) {
+            btn.onclick = function () {
+              var done = function () {
+                window.location.replace(window.location.pathname + '?r=' + Date.now());
+              };
+              try {
+                var tasks = [];
+                if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+                  tasks.push(
+                    navigator.serviceWorker.getRegistrations().then(function (regs) {
+                      return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                    })
+                  );
+                }
+                if ('caches' in window && caches.keys) {
+                  tasks.push(
+                    caches.keys().then(function (keys) {
+                      return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                    })
+                  );
+                }
+                Promise.all(tasks).then(done, done);
+              } catch (e) {
+                done();
+              }
+            };
+          }
+          if (errMsg && console && console.error) {
+            console.error('Boot error:', errMsg);
+          }
+        }
+        window.addEventListener('error', function (e) {
+          showBootRecovery(e && e.message);
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          var reason = e && e.reason;
+          showBootRecovery(reason && reason.message ? reason.message : String(reason || ''));
+        });
+      })();
+    </script>
+  </head>
+  <body class="bg-[#18110C] text-[#F5EFE6] antialiased selection:bg-[#C99A49]/30 selection:text-[#F5EFE6]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
