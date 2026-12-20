@@ -69,6 +69,8 @@ interface BackgammonBoardProps {
   onRollDice?: () => void;
   canCommit?: boolean;
   onCommitTurn?: () => void;
+  canOfferDouble?: boolean;
+  onOfferDouble?: () => void;
   selectedOrigin: MoveOrigin | null;
   validOrigins: Set<MoveOrigin>;
   legalTargetsForSelected: LegalTargetOption[];
@@ -226,6 +228,8 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   onRollDice,
   canCommit = false,
   onCommitTurn,
+  canOfferDouble = false,
+  onOfferDouble,
   selectedOrigin,
   validOrigins,
   legalTargetsForSelected,
@@ -1124,7 +1128,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             className="relative flex gap-1.5 sm:gap-2.5 items-stretch mobile-landscape:h-full"
           >
             {/* Playing Surface: Clean Two-Panel Lacquered Iranian Wood Bed */}
-            <div className="relative flex-1 rounded-md sm:rounded-lg overflow-hidden border border-[#A87D3A]/60 grid grid-cols-[1fr_28px_1fr] mobile-landscape:grid-cols-[1fr_36px_1fr] sm:grid-cols-[1fr_52px_1fr] h-[54dvh] min-h-[360px] max-h-[490px] mobile-landscape:h-full mobile-landscape:min-h-0 mobile-landscape:max-h-none sm:h-auto sm:min-h-[470px] sm:max-h-none lg:min-h-[520px] bg-[#D6B689] shadow-[inset_0_0_20px_rgba(24,10,4,0.5)]">
+            <div className="relative flex-1 rounded-md sm:rounded-lg overflow-hidden border border-[#A87D3A]/60 grid grid-cols-[1fr_34px_1fr] mobile-landscape:grid-cols-[1fr_38px_1fr] sm:grid-cols-[1fr_54px_1fr] h-[54dvh] min-h-[360px] max-h-[490px] mobile-landscape:h-full mobile-landscape:min-h-0 mobile-landscape:max-h-none sm:h-auto sm:min-h-[470px] sm:max-h-none lg:min-h-[520px] bg-[#D6B689] shadow-[inset_0_0_20px_rgba(24,10,4,0.5)]">
               {/* Left Half — Clean Polished Iranian Maple/Walnut Wood Bed */}
               <div className="relative flex flex-col justify-between py-4 mobile-landscape:py-3.5 sm:py-6 px-[2px] sm:px-1.5 persian-wood-bed overflow-hidden">
                 {/* Top & bottom carved walnut rail glaze for crisp point numbers */}
@@ -1239,65 +1243,110 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
                 <div
                   data-bar-container="1"
-                  className="relative z-10 flex-1 flex flex-col items-center justify-center gap-4 w-full px-0.5"
+                  className="relative z-10 flex-1 flex flex-col items-center justify-between gap-1 w-full px-0.5 py-1"
                 >
-                  {state.barWhite -
-                    (dragState?.origin === 'bar' && dragState.color === 'white' ? 1 : 0) >
-                    0 && (
-                    <div
-                      data-bar-piece="white"
-                      className={`w-full flex flex-col items-center gap-0.5 p-0.5 sm:p-1 rounded-md sm:rounded-lg transition-colors ${
-                        barOriginAvailable && state.turn === 'white'
-                          ? selectedOrigin === 'bar'
-                            ? 'bg-[#C99A49]/40 ring-2 ring-[#E6C78A]'
-                            : 'bg-[#C99A49]/20'
-                          : ''
-                      }`}
-                    >
-                      <CheckerPiece
-                        color="white"
-                        isTop
-                        compactBar
-                        highlighted={barOriginAvailable && state.turn === 'white'}
-                        selected={selectedOrigin === 'bar' && state.turn === 'white'}
-                      />
-                      <span className="text-[10px] font-bold text-[#F5EFE6] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] tabular-nums-fa">
-                        {toPersianDigits(
-                          state.barWhite -
-                            (dragState?.origin === 'bar' && dragState.color === 'white' ? 1 : 0)
-                        )}
-                      </span>
+                  {/* Upper bar slot: White hit checkers */}
+                  <div className="flex-1 w-full flex flex-col items-center justify-end pb-1">
+                    {state.barWhite -
+                      (dragState?.origin === 'bar' && dragState.color === 'white' ? 1 : 0) >
+                      0 && (
+                      <div
+                        data-bar-piece="white"
+                        className={`w-full flex flex-col items-center gap-0.5 p-0.5 sm:p-1 rounded-md sm:rounded-lg transition-colors ${
+                          barOriginAvailable && state.turn === 'white'
+                            ? selectedOrigin === 'bar'
+                              ? 'bg-[#C99A49]/40 ring-2 ring-[#E6C78A]'
+                              : 'bg-[#C99A49]/20'
+                            : ''
+                        }`}
+                      >
+                        <CheckerPiece
+                          color="white"
+                          isTop
+                          compactBar
+                          highlighted={barOriginAvailable && state.turn === 'white'}
+                          selected={selectedOrigin === 'bar' && state.turn === 'white'}
+                        />
+                        <span className="text-[10px] font-bold text-[#F5EFE6] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] tabular-nums-fa">
+                          {toPersianDigits(
+                            state.barWhite -
+                              (dragState?.origin === 'bar' && dragState.color === 'white' ? 1 : 0)
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Center Spine Doubling Cube (داو) */}
+                  {state.useDoublingCube && (
+                    <div className="shrink-0 flex flex-col items-center justify-center my-0.5">
+                      <button
+                        type="button"
+                        dir="rtl"
+                        disabled={!canOfferDouble || !onOfferDouble}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (canOfferDouble && onOfferDouble) {
+                            onOfferDouble();
+                          }
+                        }}
+                        title={
+                          state.isCrawfordGame
+                            ? 'دست کرافورد: داو غیرفعال است'
+                            : canOfferDouble
+                            ? `پیشنهاد داو ×${toPersianDigits(state.cubeValue * 2)}`
+                            : `مکعب داو (×${toPersianDigits(state.cubeValue)})`
+                        }
+                        className={`w-[30px] h-[34px] mobile-landscape:w-[32px] mobile-landscape:h-[34px] sm:w-[42px] sm:h-[44px] rounded-md sm:rounded-lg flex flex-col items-center justify-center leading-none border transition-[transform,opacity] duration-150 select-none ${
+                          canOfferDouble && onOfferDouble
+                            ? 'bg-gradient-to-b from-[#F2D591] via-[#C99A49] to-[#8F6521] text-[#1A110B] border-[#FFF5DC]/85 shadow-[0_4px_12px_rgba(201,154,73,0.55)] ring-1 ring-[#E6C78A]/80 hover:scale-105 active:scale-95 cursor-pointer'
+                            : 'bg-gradient-to-b from-[#342218] to-[#1D120C] text-[#E6C78A] border-[#C99A49]/45 shadow-[0_2px_6px_rgba(0,0,0,0.65)] opacity-90 cursor-default'
+                        }`}
+                      >
+                        <span className="text-[8.5px] sm:text-[10px] font-extrabold tracking-tight">
+                          داو
+                        </span>
+                        <span className="text-[10px] sm:text-xs font-display font-bold tabular-nums-fa mt-0.5">
+                          {canOfferDouble && onOfferDouble
+                            ? `×${toPersianDigits(state.cubeValue * 2)}`
+                            : toPersianDigits(state.cubeValue === 1 ? 64 : state.cubeValue)}
+                        </span>
+                      </button>
                     </div>
                   )}
 
-                  {state.barBlack -
-                    (dragState?.origin === 'bar' && dragState.color === 'black' ? 1 : 0) >
-                    0 && (
-                    <div
-                      data-bar-piece="black"
-                      className={`w-full flex flex-col items-center gap-0.5 p-0.5 sm:p-1 rounded-md sm:rounded-lg transition-colors ${
-                        barOriginAvailable && state.turn === 'black'
-                          ? selectedOrigin === 'bar'
-                            ? 'bg-[#C99A49]/40 ring-2 ring-[#E6C78A]'
-                            : 'bg-[#C99A49]/20'
-                          : ''
-                      }`}
-                    >
-                      <CheckerPiece
-                        color="black"
-                        isTop
-                        compactBar
-                        highlighted={barOriginAvailable && state.turn === 'black'}
-                        selected={selectedOrigin === 'bar' && state.turn === 'black'}
-                      />
-                      <span className="text-[10px] font-bold text-[#E6C78A] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] tabular-nums-fa">
-                        {toPersianDigits(
-                          state.barBlack -
-                            (dragState?.origin === 'bar' && dragState.color === 'black' ? 1 : 0)
-                        )}
-                      </span>
-                    </div>
-                  )}
+                  {/* Lower bar slot: Black hit checkers */}
+                  <div className="flex-1 w-full flex flex-col items-center justify-start pt-1">
+                    {state.barBlack -
+                      (dragState?.origin === 'bar' && dragState.color === 'black' ? 1 : 0) >
+                      0 && (
+                      <div
+                        data-bar-piece="black"
+                        className={`w-full flex flex-col items-center gap-0.5 p-0.5 sm:p-1 rounded-md sm:rounded-lg transition-colors ${
+                          barOriginAvailable && state.turn === 'black'
+                            ? selectedOrigin === 'bar'
+                              ? 'bg-[#C99A49]/40 ring-2 ring-[#E6C78A]'
+                              : 'bg-[#C99A49]/20'
+                            : ''
+                        }`}
+                      >
+                        <CheckerPiece
+                          color="black"
+                          isTop
+                          compactBar
+                          highlighted={barOriginAvailable && state.turn === 'black'}
+                          selected={selectedOrigin === 'bar' && state.turn === 'black'}
+                        />
+                        <span className="text-[10px] font-bold text-[#E6C78A] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] tabular-nums-fa">
+                          {toPersianDigits(
+                            state.barBlack -
+                              (dragState?.origin === 'bar' && dragState.color === 'black' ? 1 : 0)
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Bottom Antique Persian Brass Butterfly Hinge */}

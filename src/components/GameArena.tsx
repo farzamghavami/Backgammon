@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Check,
   Copy,
-  Dices,
   Flag,
   Hash,
   Maximize2,
@@ -1468,12 +1467,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
             </div>
           </div>
 
-          {/* Live Status Note */}
-          <p className="text-[10px] text-[#DDD0BE] leading-tight line-clamp-2 px-0.5">
-            {activeState.lastActionNote}
-          </p>
-
-          {/* Bottom Thumb Action Buttons (Always visible without clipping) */}
+          {/* Bottom Thumb Action Buttons (Only contextual non-board actions) */}
           <div className="space-y-1 shrink-0">
             {isResponderForDouble && (
               <div className="grid grid-cols-2 gap-1">
@@ -1493,31 +1487,6 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 >
                   انصراف
                 </button>
-              </div>
-            )}
-
-            {(canRollNow || canDoubleNow) && (
-              <div className="flex items-center gap-1">
-                {canRollNow && (
-                  <button
-                    type="button"
-                    onClick={handleRollDice}
-                    className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 px-2 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-[11.5px] active:scale-[0.98] shadow-md cursor-pointer"
-                  >
-                    <Dices className="w-3.5 h-3.5 shrink-0" />
-                    <span>ریختن تاس</span>
-                  </button>
-                )}
-
-                {canDoubleNow && (
-                  <button
-                    type="button"
-                    onClick={handleOfferDouble}
-                    className="min-h-[40px] px-2 rounded-xl bg-[#2E2018] border border-[#C99A49]/45 text-[#E6C78A] text-[10.5px] font-bold cursor-pointer shrink-0"
-                  >
-                    داو ×{toPersianDigits(activeState.cubeValue * 2)}
-                  </button>
-                )}
               </div>
             )}
 
@@ -1569,6 +1538,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
             onRollDice={handleRollDice}
             canCommit={canCommitNow}
             onCommitTurn={handleCommitTurn}
+            canOfferDouble={canDoubleNow}
+            onOfferDouble={handleOfferDouble}
             selectedOrigin={selectedOrigin}
             validOrigins={legalMoveInfo.validOrigins}
             legalTargetsForSelected={legalTargetsForSelected}
@@ -1832,6 +1803,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
             onRollDice={handleRollDice}
             canCommit={canCommitNow}
             onCommitTurn={handleCommitTurn}
+            canOfferDouble={canDoubleNow}
+            onOfferDouble={handleOfferDouble}
             selectedOrigin={selectedOrigin}
             validOrigins={legalMoveInfo.validOrigins}
             legalTargetsForSelected={legalTargetsForSelected}
@@ -1843,21 +1816,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
             onQuickMoveFromOrigin={handleQuickMoveFromOrigin}
           />
 
-          {/* Thumb-Zone Action & Status Dock */}
-          <div className="bg-[#221812] border border-[#C99A49]/25 rounded-xl sm:rounded-2xl p-3 sm:p-4 space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-4">
-            <div className="flex items-center justify-between gap-2 sm:block">
-              <div className="text-xs sm:text-sm text-[#E5DAC8] leading-relaxed">
-                {activeState.lastActionNote}
-              </div>
-              {/* Compact Mobile Cube Indicator */}
-              {activeState.useDoublingCube && (
-                <div className="lg:hidden shrink-0 text-[11px] font-bold text-[#E6C78A] tabular-nums-fa px-2 py-1 rounded-lg bg-[#2E2018] border border-[#C99A49]/30">
-                  داو ×{toPersianDigits(activeState.cubeValue)}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-stretch sm:justify-end gap-2 shrink-0">
+          {/* Contextual Bottom Actions (only visible when double-response, undo, or round/match-over is active) */}
+          {(isResponderForDouble ||
+            canUndoNow ||
+            activeState.phase === 'round_over' ||
+            activeState.phase === 'match_over') && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               {/* Double Offer Response Buttons */}
               {isResponderForDouble && (
                 <>
@@ -1880,35 +1844,12 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 </>
               )}
 
-              {/* Roll Dice CTA */}
-              {canRollNow && (
-                <button
-                  type="button"
-                  onClick={handleRollDice}
-                  className="flex-1 sm:flex-initial min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-sm hover:bg-[#D7B068] active:scale-[0.98] shadow-[0_6px_18px_rgba(201,154,73,0.35)] transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
-                >
-                  <Dices className="w-4 h-4" />
-                  <span>ریختن تاس</span>
-                </button>
-              )}
-
-              {/* Offer Double CTA */}
-              {canDoubleNow && (
-                <button
-                  type="button"
-                  onClick={handleOfferDouble}
-                  className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#2E2018] border border-[#C99A49]/50 text-[#E6C78A] text-xs font-bold hover:bg-[#3B281E] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  داو ×{toPersianDigits(activeState.cubeValue * 2)}
-                </button>
-              )}
-
               {/* Undo Button */}
               {canUndoNow && (
                 <button
                   type="button"
                   onClick={handleUndo}
-                  className="flex-1 sm:flex-initial min-h-[46px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2E2018] border border-[#C99A49]/35 text-[#E5DAC8] text-xs font-semibold hover:bg-[#3B281E] active:scale-[0.98] transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
+                  className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E2018] border border-[#C99A49]/35 text-[#E5DAC8] text-xs font-semibold hover:bg-[#3B281E] active:scale-[0.98] transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
                 >
                   <Undo2 className="w-4 h-4" />
                   <span>بازگشت حرکت</span>
@@ -1938,7 +1879,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 </button>
               )}
             </div>
-          </div>
+          )}
 
           {/* Match Over Celebration Banner */}
           {activeState.phase === 'match_over' && activeState.matchWinner !== 'none' && (
