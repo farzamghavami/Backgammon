@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, Dices } from 'lucide-react';
+import { Check, Dices, Undo2 } from 'lucide-react';
 import { LegalTargetOption, toPersianDigits } from '../game/engine';
 import { BoardLocation, diffBoardCheckerMoves } from '../game/moveAnimation';
 import { MatchState, MoveDest, MoveOrigin, PlayerColor } from '../game/types';
@@ -71,6 +71,11 @@ interface BackgammonBoardProps {
   onCommitTurn?: () => void;
   canOfferDouble?: boolean;
   onOfferDouble?: () => void;
+  canUndo?: boolean;
+  onUndo?: () => void;
+  canRespondDouble?: boolean;
+  respondDoubleDisabled?: boolean;
+  onRespondDouble?: (accept: boolean) => void;
   selectedOrigin: MoveOrigin | null;
   validOrigins: Set<MoveOrigin>;
   legalTargetsForSelected: LegalTargetOption[];
@@ -230,6 +235,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
   onCommitTurn,
   canOfferDouble = false,
   onOfferDouble,
+  canUndo = false,
+  onUndo,
+  canRespondDouble = false,
+  respondDoubleDisabled = false,
+  onRespondDouble,
   selectedOrigin,
   validOrigins,
   legalTargetsForSelected,
@@ -1129,6 +1139,22 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           >
             {/* Playing Surface: Clean Two-Panel Lacquered Iranian Wood Bed */}
             <div className="relative flex-1 rounded-md sm:rounded-lg overflow-hidden border border-[#A87D3A]/60 grid grid-cols-[1fr_34px_1fr] mobile-landscape:grid-cols-[1fr_38px_1fr] sm:grid-cols-[1fr_54px_1fr] h-[54dvh] min-h-[360px] max-h-[490px] mobile-landscape:h-full mobile-landscape:min-h-0 mobile-landscape:max-h-none sm:h-auto sm:min-h-[470px] sm:max-h-none lg:min-h-[520px] bg-[#D6B689] shadow-[inset_0_0_20px_rgba(24,10,4,0.5)]">
+              {/* Middle-Top Undo Button (centered cleanly over the top of the center spine) */}
+              {canUndo && onUndo && (
+                <button
+                  type="button"
+                  dir="rtl"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUndo();
+                  }}
+                  className="absolute top-1 sm:top-1.5 left-1/2 -translate-x-1/2 z-40 inline-flex items-center gap-1 px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-full bg-gradient-to-b from-[#3A261B] to-[#1D120C] border border-[#E6C78A]/75 text-[#FAF5EC] font-bold text-[10.5px] sm:text-xs shadow-[0_4px_14px_rgba(0,0,0,0.65)] hover:brightness-110 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap animate-subtle-pop"
+                >
+                  <Undo2 className="w-3.5 h-3.5 text-[#E6C78A] shrink-0" />
+                  <span>بازگشت</span>
+                </button>
+              )}
               {/* Left Half — Clean Polished Iranian Maple/Walnut Wood Bed */}
               <div className="relative flex flex-col justify-between py-4 mobile-landscape:py-3.5 sm:py-6 px-[2px] sm:px-1.5 persian-wood-bed overflow-hidden">
                 {/* Top & bottom carved walnut rail glaze for crisp point numbers */}
@@ -1139,9 +1165,41 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   {topLeftIndices.map((idx) => renderPointColumn(idx, true))}
                 </div>
 
-                {/* Center Dice / Direct Roll & Confirm Zone (Left Half) */}
-                <div className="relative z-30 h-[12%] flex items-center justify-center">
-                  {canRoll &&
+                {/* Center Dice / Direct Roll, Double Response & Confirm Zone (Left Half) */}
+                <div className="relative z-30 h-[12%] flex items-center justify-center px-1">
+                  {canRespondDouble &&
+                  onRespondDouble &&
+                  state.phase === 'double_offered' ? (
+                    <div
+                      dir="rtl"
+                      className="z-30 flex items-center justify-center gap-1.5 sm:gap-2 animate-subtle-pop"
+                    >
+                      <button
+                        type="button"
+                        disabled={respondDoubleDisabled}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRespondDouble(true);
+                        }}
+                        className="inline-flex items-center justify-center px-2.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-gradient-to-b from-[#34A869] to-[#237A4B] text-[#FAF5EC] font-extrabold text-[11px] sm:text-xs shadow-[0_6px_16px_rgba(0,0,0,0.55)] border border-[#A7F3D0]/70 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      >
+                        قبول ×{toPersianDigits(state.cubeValue * 2)}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={respondDoubleDisabled}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRespondDouble(false);
+                        }}
+                        className="inline-flex items-center justify-center px-2.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-gradient-to-b from-[#9B2C24] to-[#741D17] text-[#FAF5EC] font-extrabold text-[11px] sm:text-xs shadow-[0_6px_16px_rgba(0,0,0,0.55)] border border-[#FCA5A5]/50 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      >
+                        انصراف
+                      </button>
+                    </div>
+                  ) : canRoll &&
                   onRollDice &&
                   state.phase === 'rolling' &&
                   state.turn === (flipped ? 'white' : 'black') ? (

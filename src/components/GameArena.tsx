@@ -12,7 +12,6 @@ import {
   Share2,
   Trash2,
   Trophy,
-  Undo2,
   Volume2,
   VolumeX,
   X,
@@ -1467,42 +1466,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
             </div>
           </div>
 
-          {/* Bottom Thumb Action Buttons (Only contextual non-board actions) */}
+          {/* Bottom Thumb Action Buttons (Only contextual round/match-over actions) */}
           <div className="space-y-1 shrink-0">
-            {isResponderForDouble && (
-              <div className="grid grid-cols-2 gap-1">
-                <button
-                  type="button"
-                  disabled={syncingMove}
-                  onClick={() => handleRespondDouble(true)}
-                  className="min-h-[38px] px-2 rounded-lg bg-[#2E8B57] text-[#FAF5EC] text-[10.5px] font-bold cursor-pointer"
-                >
-                  قبول ×{toPersianDigits(activeState.cubeValue * 2)}
-                </button>
-                <button
-                  type="button"
-                  disabled={syncingMove}
-                  onClick={() => handleRespondDouble(false)}
-                  className="min-h-[38px] px-2 rounded-lg bg-[#7A241E] text-[#FAF5EC] text-[10.5px] font-bold cursor-pointer"
-                >
-                  انصراف
-                </button>
-              </div>
-            )}
-
-            {canUndoNow && (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={handleUndo}
-                  className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 px-2 rounded-xl bg-[#2E2018] border border-[#C99A49]/35 text-[#E5DAC8] text-[10.5px] font-semibold active:scale-[0.98] transition-transform duration-120 cursor-pointer"
-                >
-                  <Undo2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>بازگشت</span>
-                </button>
-              </div>
-            )}
-
             {activeState.phase === 'round_over' && (
               <button
                 type="button"
@@ -1540,6 +1505,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
             onCommitTurn={handleCommitTurn}
             canOfferDouble={canDoubleNow}
             onOfferDouble={handleOfferDouble}
+            canUndo={canUndoNow}
+            onUndo={handleUndo}
+            canRespondDouble={isResponderForDouble}
+            respondDoubleDisabled={syncingMove}
+            onRespondDouble={handleRespondDouble}
             selectedOrigin={selectedOrigin}
             validOrigins={legalMoveInfo.validOrigins}
             legalTargetsForSelected={legalTargetsForSelected}
@@ -1805,6 +1775,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
             onCommitTurn={handleCommitTurn}
             canOfferDouble={canDoubleNow}
             onOfferDouble={handleOfferDouble}
+            canUndo={canUndoNow}
+            onUndo={handleUndo}
+            canRespondDouble={isResponderForDouble}
+            respondDoubleDisabled={syncingMove}
+            onRespondDouble={handleRespondDouble}
             selectedOrigin={selectedOrigin}
             validOrigins={legalMoveInfo.validOrigins}
             legalTargetsForSelected={legalTargetsForSelected}
@@ -1816,46 +1791,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
             onQuickMoveFromOrigin={handleQuickMoveFromOrigin}
           />
 
-          {/* Contextual Bottom Actions (only visible when double-response, undo, or round/match-over is active) */}
-          {(isResponderForDouble ||
-            canUndoNow ||
-            activeState.phase === 'round_over' ||
+          {/* Contextual Bottom Actions (only visible when round/match-over is active) */}
+          {(activeState.phase === 'round_over' ||
             activeState.phase === 'match_over') && (
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              {/* Double Offer Response Buttons */}
-              {isResponderForDouble && (
-                <>
-                  <button
-                    type="button"
-                    disabled={syncingMove}
-                    onClick={() => handleRespondDouble(true)}
-                    className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2E8B57] text-[#FAF5EC] text-xs font-bold hover:bg-[#359F64] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    قبول دابل (×{toPersianDigits(activeState.cubeValue * 2)})
-                  </button>
-                  <button
-                    type="button"
-                    disabled={syncingMove}
-                    onClick={() => handleRespondDouble(false)}
-                    className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2.5 rounded-xl bg-[#7A241E] text-[#FAF5EC] text-xs font-bold hover:bg-[#932D26] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    انصراف از دست
-                  </button>
-                </>
-              )}
-
-              {/* Undo Button */}
-              {canUndoNow && (
-                <button
-                  type="button"
-                  onClick={handleUndo}
-                  className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E2018] border border-[#C99A49]/35 text-[#E5DAC8] text-xs font-semibold hover:bg-[#3B281E] active:scale-[0.98] transition-[transform,background-color] duration-150 cursor-pointer whitespace-nowrap"
-                >
-                  <Undo2 className="w-4 h-4" />
-                  <span>بازگشت حرکت</span>
-                </button>
-              )}
-
               {/* Round Over / Match Over Actions */}
               {activeState.phase === 'round_over' && (
                 <button

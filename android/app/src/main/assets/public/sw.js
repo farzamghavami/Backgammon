@@ -87,7 +87,7 @@ define(['./workbox-5ccb27be'], (function (workbox) { 'use strict';
     "revision": "1d111d001561444c12592849945af517"
   }, {
     "url": "index.html",
-    "revision": "3c703c08be079d16e7d58bac01573fec"
+    "revision": "a0c4ad37604f419a2b3849ca65ccc6b8"
   }, {
     "url": "icon.svg",
     "revision": "f40e589a65094a0444eae6705a34873a"
@@ -119,10 +119,10 @@ define(['./workbox-5ccb27be'], (function (workbox) { 'use strict';
     "url": "assets/persian_khatam_frame_clean-IcDA059R.jpg",
     "revision": null
   }, {
-    "url": "assets/index-ig57qq2t.css",
+    "url": "assets/index-DtGSV-dY.css",
     "revision": null
   }, {
-    "url": "assets/index-DNY2H-Pi.js",
+    "url": "assets/index-Blq4Nnma.js",
     "revision": null
   }, {
     "url": "pwa-192x192.png",
