@@ -33,6 +33,7 @@ import { OnlineLobbyView } from './components/OnlineLobbyView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RulesModal } from './components/RulesModal';
 import { useMobileLandscape } from './hooks/useMobileLandscape';
+import { isNativeApp } from './utils/platform';
 
 type ActiveView = 'home' | 'play' | 'lobby' | 'leaderboard';
 
@@ -61,6 +62,7 @@ export default function App() {
   const [resumedOfflineState, setResumedOfflineState] = useState<MatchState | null>(null);
   const [savedOffline, setSavedOffline] = useState<OfflineSavedSession | null>(null);
   const [pendingInviteCode, setPendingInviteCode] = useState<string>('');
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
@@ -121,16 +123,28 @@ export default function App() {
     (async () => {
       try {
         const res = await joinOnlineRoomByCode(user, pendingInviteCode);
-        if (!cancelled && (res.status === 'joined' || res.status === 'rejoined')) {
+        if (cancelled) return;
+        if (res.status === 'joined' || res.status === 'rejoined') {
           setPendingInviteCode('');
+          setInviteError(null);
           setActiveMode('online');
           setActiveRoomCode(res.roomCode);
           setView('play');
-          // Clean query string cleanly
+          window.history.replaceState({}, '', window.location.pathname);
+        } else if (res.status === 'not_found') {
+          setPendingInviteCode('');
+          setInviteError('اتاق دعوت‌شده پیدا نشد یا لغو شده است.');
+          window.history.replaceState({}, '', window.location.pathname);
+        } else if (res.status === 'full') {
+          setPendingInviteCode('');
+          setInviteError('ظرفیت این اتاق تکمیل شده و بازی آغاز شده است.');
           window.history.replaceState({}, '', window.location.pathname);
         }
       } catch {
-        // Keep user on lobby with code pre-filled
+        if (!cancelled) {
+          setInviteError('ورود خودکار به اتاق انجام نشد. لطفاً کد را مجدداً وارد کنید.');
+          setPendingInviteCode('');
+        }
       }
     })();
     return () => {
@@ -140,6 +154,12 @@ export default function App() {
 
   const handleSignIn = async () => {
     setAuthError(null);
+    if (isNativeApp()) {
+      setAuthError(
+        'ورود با گوگل در نسخه وب/PWA مرورگر پشتیبانی می‌شود؛ در اپ اندروید بخش آفلاین و دونفره بدون نیاز به ورود فعال است.'
+      );
+      return;
+    }
     try {
       await signInWithGoogle();
     } catch (err) {
@@ -151,10 +171,14 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    await signOutUser();
-    if (activeMode === 'online' && view === 'play') {
-      setActiveRoomCode(null);
-      setView('home');
+    try {
+      await signOutUser();
+      if (activeMode === 'online' && view === 'play') {
+        setActiveRoomCode(null);
+        setView('home');
+      }
+    } catch {
+      setAuthError('خروج از حساب کاربری با خطا روبه‌رو شد.');
     }
   };
 
@@ -580,6 +604,7 @@ export default function App() {
             user={user}
             authReady={authReady}
             initialJoinCode={pendingInviteCode}
+            initialFeedback={inviteError}
             onSignIn={handleSignIn}
             onEnterRoom={enterOnlineRoom}
           />

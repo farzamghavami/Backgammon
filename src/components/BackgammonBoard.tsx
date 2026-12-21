@@ -466,6 +466,33 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         session.cachedTargets = targets;
         session.offOption = offOption;
 
+        // If portrait bear-off button mounts after selection, register its rect on next frame
+        if (offOption && !targets.some((t) => t.isOff)) {
+          requestAnimationFrame(() => {
+            const activeSession = dragSessionRef.current;
+            if (!activeSession || activeSession !== session || !activeSession.offOption) return;
+            const offSlots = document.querySelectorAll<HTMLElement>(
+              `[data-off-slot="${activeSession.color}"]`
+            );
+            for (const el of Array.from(offSlots)) {
+              const r = el.getBoundingClientRect();
+              if (r.width <= 0 || r.height <= 0) continue;
+              activeSession.cachedTargets.push({
+                opt: activeSession.offOption,
+                left: r.left,
+                right: r.right,
+                top: r.top,
+                bottom: r.bottom,
+                cx: r.left + r.width / 2,
+                cy: r.top + r.height / 2,
+                padX: 16,
+                padY: 16,
+                isOff: true,
+              });
+            }
+          });
+        }
+
         const gx = e.clientX - wrapRect.left;
         const gy = e.clientY - wrapRect.top + touchLiftY;
         dragCoordsRef.current = { x: gx, y: gy };
@@ -583,7 +610,11 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     prevStateRef.current = state;
 
     if (prev === state) return;
-    if (prev.roundNumber !== state.roundNumber) {
+    if (
+      prev.roundNumber !== state.roundNumber ||
+      prev.borneOffWhite > state.borneOffWhite + 1 ||
+      prev.borneOffBlack > state.borneOffBlack + 1
+    ) {
       setActiveFlights([]);
       setActiveLandings([]);
       return;
@@ -1097,24 +1128,6 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
   return (
     <div dir="ltr" className="w-full mobile-landscape:h-full select-none flex flex-col">
-      {/* Portrait-only Bear-Off Interactive Action Button (hidden in landscape & tablet/desktop where side tray is visible) */}
-      {bearOffOption && (
-        <div dir="rtl" className="sm:hidden mobile-landscape:hidden mb-2">
-          <button
-            type="button"
-            data-off-slot={state.turn}
-            onClick={() => onExecuteOption(bearOffOption)}
-            className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl border-2 text-[#ECFDF5] font-bold text-sm shadow-lg active:scale-[0.98] transition-all cursor-pointer ${
-              dragState?.hoveredDest === 'off'
-                ? 'bg-[#34A869] border-[#A7F3D0] scale-[1.02] shadow-[0_0_20px_rgba(52,211,153,0.65)]'
-                : 'bg-[#2E8B57] border-[#6EE7B7]'
-            }`}
-          >
-            خروج مهره انتخاب‌شده از تخته (برداشتن مهره)
-          </button>
-        </div>
-      )}
-
       {/* Outer Authentic Iranian Shiraz Khatamkari & Carved Walnut Cabinet Frame */}
       <div
         className="relative board-contain khatam-border-pattern p-1.5 mobile-landscape:p-1.5 sm:p-3 rounded-xl sm:rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.82)] border border-[#D7B068]/55 mobile-landscape:flex-1 mobile-landscape:min-h-0"
@@ -1667,6 +1680,24 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Portrait-only Bear-Off Action Button placed BELOW the board so appearing never shifts board geometry */}
+      {bearOffOption && (
+        <div dir="rtl" className="sm:hidden mobile-landscape:hidden mt-2">
+          <button
+            type="button"
+            data-off-slot={state.turn}
+            onClick={() => onExecuteOption(bearOffOption)}
+            className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl border-2 text-[#ECFDF5] font-bold text-sm shadow-lg active:scale-[0.98] transition-all cursor-pointer ${
+              dragState?.hoveredDest === 'off'
+                ? 'bg-[#34A869] border-[#A7F3D0] scale-[1.02] shadow-[0_0_20px_rgba(52,211,153,0.65)]'
+                : 'bg-[#2E8B57] border-[#6EE7B7]'
+            }`}
+          >
+            خروج مهره انتخاب‌شده از تخته (برداشتن مهره)
+          </button>
+        </div>
+      )}
     </div>
   );
 };

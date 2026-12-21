@@ -5,6 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
+import {
+  expandDice,
+  getLegalMoveOptions,
+  opponentOf,
+  toPersianDigits,
+  validateMatchStateTransition,
+} from './src/game/engine.ts';
+import type { MatchState, PlayerColor, TurnSnapshot } from './src/game/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,7 +40,6 @@ const VALID_WIN_TYPES = new Set([
   'drop',
 ]);
 const VALID_EVENT_TYPES = new Set([
-  'roll',
   'move',
   'hit',
   'bear_off',
@@ -45,10 +52,7 @@ const VALID_EVENT_TYPES = new Set([
   'round_over',
   'match_over',
   'next_round',
-  'sync',
 ]);
-
-type PlayerColor = 'white' | 'black';
 
 interface MoveHighlight {
   from: number | 'bar';
@@ -86,6 +90,7 @@ interface SyncedGameState {
 interface ClientSession {
   ws: WebSocket;
   uid: string;
+  idToken: string;
   displayName: string;
   role: PlayerColor;
   roomCode: string;
@@ -100,6 +105,7 @@ interface LiveRoom {
   blackName: string;
   seq: number;
   state: SyncedGameState;
+  turnHistory: TurnSnapshot[];
   updatedAt: number;
   clients: Set<ClientSession>;
 }
@@ -108,12 +114,18 @@ interface LiveRoom {
 // Firebase ID Token Verification (Cryptographic RSA-SHA256 using Google X.509)
 // -----------------------------------------------------------------------------
 let firebaseProjectId = '';
+let firestoreDatabaseId = '(default)';
 try {
   const raw = fs.readFileSync(FIREBASE_CONFIG_PATH, 'utf-8');
-  const parsed = JSON.parse(raw) as { projectId?: string };
+  const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
   firebaseProjectId = typeof parsed.projectId === 'string' ? parsed.projectId : '';
+  firestoreDatabaseId =
+    typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()
+      ? parsed.firestoreDatabaseId.trim()
+      : '(default)';
 } catch {
   firebaseProjectId = '';
+  firestoreDatabaseId = '(default)';
 }
 
 const GOOGLE_CERTS_URL =
@@ -128,7 +140,9 @@ async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<stri
     return cachedCerts;
   }
 
-  const response = await fetch(GOOGLE_CERTS_URL);
+  const response = await fetch(GOOGLE_CERTS_URL, {
+    signal: AbortSignal.timeout(5000),
+  });
   if (!response.ok) {
     throw new Error(`Failed to fetch Firebase public certs (${response.status})`);
   }
@@ -410,6 +424,154 @@ function sanitizeAndValidateState(raw: unknown): SyncedGameState | null {
   };
 }
 
+function asMatchState(s: SyncedGameState): MatchState {
+  return { ...s, turnUndoStack: [] };
+}
+
+function fromFirestoreValue(val: unknown): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  const v = val as Record<string, unknown>;
+  if ('stringValue' in v) return String(v.stringValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('timestampValue' in v) return String(v.timestampValue);
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v && v.arrayValue && typeof v.arrayValue === 'object') {
+    const arr = (v.arrayValue as { values?: unknown[] }).values;
+    return Array.isArray(arr) ? arr.map(fromFirestoreValue) : [];
+  }
+  if ('mapValue' in v && v.mapValue && typeof v.mapValue === 'object') {
+    const fields = (v.mapValue as { fields?: Record<string, unknown> }).fields || {};
+    const out: Record<string, unknown> = {};
+    for (const [k, fv] of Object.entries(fields)) {
+      out[k] = fromFirestoreValue(fv);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+interface FirestoreRoomSnapshot {
+  whiteUid: string;
+  whiteName: string;
+  blackUid: string;
+  blackName: string;
+  lobbyState: string;
+  updatedAtMs: number;
+  state: SyncedGameState;
+}
+
+type FirestoreRoomResult =
+  | { ok: true; data: FirestoreRoomSnapshot }
+  | { ok: false; status: 'not_found' | 'forbidden' | 'unavailable' };
+
+async function fetchFirestoreRoom(
+  roomCode: string,
+  idToken: string
+): Promise<FirestoreRoomResult> {
+  if (!firebaseProjectId || !firestoreDatabaseId) {
+    return { ok: false, status: 'unavailable' };
+  }
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseProjectId
+  )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/rooms/${encodeURIComponent(
+    roomCode
+  )}`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.status === 404) return { ok: false, status: 'not_found' };
+    if (res.status === 401 || res.status === 403) return { ok: false, status: 'forbidden' };
+    if (!res.ok) return { ok: false, status: 'unavailable' };
+
+    const docJson = (await res.json()) as { fields?: Record<string, unknown> };
+    if (!docJson.fields) return { ok: false, status: 'not_found' };
+
+    const raw: Record<string, unknown> = {};
+    for (const [k, fv] of Object.entries(docJson.fields)) {
+      raw[k] = fromFirestoreValue(fv);
+    }
+
+    const state = sanitizeAndValidateState(raw);
+    const whiteUid = typeof raw.whiteUid === 'string' && UID_RE.test(raw.whiteUid) ? raw.whiteUid : '';
+    const blackUid =
+      typeof raw.blackUid === 'string' && (raw.blackUid === '' || UID_RE.test(raw.blackUid))
+        ? raw.blackUid
+        : '';
+    if (!state || !whiteUid) {
+      return { ok: false, status: 'unavailable' };
+    }
+
+    const updatedAtMs =
+      typeof raw.updatedAt === 'string' ? Date.parse(raw.updatedAt) || 0 : 0;
+
+    return {
+      ok: true,
+      data: {
+        whiteUid,
+        whiteName: typeof raw.whiteName === 'string' ? raw.whiteName.trim().slice(0, 60) : 'سفید',
+        blackUid,
+        blackName: typeof raw.blackName === 'string' ? raw.blackName.trim().slice(0, 60) : '',
+        lobbyState: typeof raw.lobbyState === 'string' ? raw.lobbyState : 'playing',
+        updatedAtMs,
+        state,
+      },
+    };
+  } catch {
+    return { ok: false, status: 'unavailable' };
+  }
+}
+
+function isFirestoreSnapshotAhead(
+  cur: SyncedGameState,
+  curUpdatedAt: number,
+  fsData: FirestoreRoomSnapshot
+): boolean {
+  const next = fsData.state;
+  if (next.phase === 'match_over' && cur.phase !== 'match_over') return true;
+  if (next.roundNumber > cur.roundNumber) return true;
+  if (
+    next.roundNumber === cur.roundNumber &&
+    next.scoreWhite + next.scoreBlack > cur.scoreWhite + cur.scoreBlack
+  ) {
+    return true;
+  }
+  if (
+    next.roundNumber === cur.roundNumber &&
+    next.scoreWhite + next.scoreBlack === cur.scoreWhite + cur.scoreBlack &&
+    fsData.updatedAtMs > curUpdatedAt + 150 &&
+    (next.turn !== cur.turn ||
+      next.phase !== cur.phase ||
+      next.cubeValue > cur.cubeValue ||
+      next.remainingDice.length !== cur.remainingDice.length)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function syncRoomFromFirestore(room: LiveRoom, idToken: string): Promise<boolean> {
+  const res = await fetchFirestoreRoom(room.roomCode, idToken);
+  if (!res.ok) return false;
+  const { data } = res;
+  if (room.blackUid === '' && data.blackUid !== '') {
+    room.blackUid = data.blackUid;
+    room.blackName = data.blackName;
+  }
+  if (isFirestoreSnapshotAhead(room.state, room.updatedAt, data)) {
+    room.state = data.state;
+    room.turnHistory = [];
+    room.seq += 1;
+    room.updatedAt = Math.max(Date.now(), data.updatedAtMs);
+    return true;
+  }
+  return false;
+}
+
 // -----------------------------------------------------------------------------
 // Live WebSocket Rooms Store
 // -----------------------------------------------------------------------------
@@ -474,6 +636,11 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, activeRooms: liveRooms.size });
   });
 
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' &&
+      fs.existsSync(path.join(DIST_DIR, 'index.html')));
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({
     noServer: true,
@@ -489,6 +656,10 @@ async function startServer(): Promise<void> {
       const host = forwardedHost || request.headers.host || 'localhost';
       const parsedUrl = new URL(request.url || '/', `http://${host}`);
       if (parsedUrl.pathname !== '/ws') {
+        if (isProd) {
+          socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+          socket.destroy();
+        }
         return;
       }
 
@@ -527,20 +698,21 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Heartbeat keep-alive (cleans up dropped mobile sockets fast)
+  const socketAlive = new WeakMap<WebSocket, boolean>();
+
+  // Heartbeat keep-alive (cleans up dropped mobile sockets and unjoined idle sockets)
   const heartbeatInterval = setInterval(() => {
-    for (const room of liveRooms.values()) {
-      for (const client of room.clients) {
-        if (!client.isAlive) {
-          client.ws.terminate();
-          continue;
-        }
-        client.isAlive = false;
-        try {
-          client.ws.ping();
-        } catch {
-          client.ws.terminate();
-        }
+    for (const ws of wss.clients) {
+      const alive = socketAlive.get(ws) ?? false;
+      if (!alive) {
+        ws.terminate();
+        continue;
+      }
+      socketAlive.set(ws, false);
+      try {
+        ws.ping();
+      } catch {
+        ws.terminate();
       }
     }
   }, 25_000);
@@ -550,17 +722,29 @@ async function startServer(): Promise<void> {
     let session: ClientSession | null = null;
     let msgWindowStart = Date.now();
     let msgWindowCount = 0;
+    socketAlive.set(ws, true);
+
+    const authTimeout = setTimeout(() => {
+      if (!session && ws.readyState === WebSocket.OPEN) {
+        sendJson(ws, { type: 'error', code: 'auth_timeout' });
+        ws.terminate();
+      }
+    }, 10_000);
+    authTimeout.unref();
 
     ws.on('pong', () => {
+      socketAlive.set(ws, true);
       if (session) session.isAlive = true;
     });
 
     ws.on('close', () => {
+      clearTimeout(authTimeout);
       detachSession(session);
       session = null;
     });
 
     ws.on('error', () => {
+      clearTimeout(authTimeout);
       detachSession(session);
       session = null;
     });
@@ -589,12 +773,13 @@ async function startServer(): Promise<void> {
 
       // Client-initiated ping
       if (msg.type === 'ping') {
+        socketAlive.set(ws, true);
         if (session) session.isAlive = true;
         sendJson(ws, { type: 'pong', ts: Date.now() });
         return;
       }
 
-      // 1) Authenticate & Join Room
+      // 1) Authenticate & Join Room (verified against Firestore room document)
       if (msg.type === 'room:join') {
         const roomCode =
           typeof msg.roomCode === 'string' ? msg.roomCode.trim().toUpperCase() : '';
@@ -603,64 +788,76 @@ async function startServer(): Promise<void> {
           return;
         }
 
-        const verified = await verifyFirebaseIdToken(msg.idToken);
+        const rawToken = typeof msg.idToken === 'string' ? msg.idToken : '';
+        const verified = await verifyFirebaseIdToken(rawToken);
         if (!verified) {
           sendJson(ws, { type: 'error', code: 'unauthorized' });
           return;
         }
 
-        const whiteUid =
-          typeof msg.whiteUid === 'string' && UID_RE.test(msg.whiteUid)
-            ? msg.whiteUid
-            : '';
-        const blackUid =
-          typeof msg.blackUid === 'string' && (msg.blackUid === '' || UID_RE.test(msg.blackUid))
-            ? msg.blackUid
-            : '';
-        const whiteName =
-          typeof msg.whiteName === 'string' ? msg.whiteName.trim().slice(0, 60) : 'سفید';
-        const blackName =
-          typeof msg.blackName === 'string' ? msg.blackName.trim().slice(0, 60) : '';
-
-        const initialState = sanitizeAndValidateState(msg.initialState);
-        if (!initialState || !whiteUid) {
-          sendJson(ws, { type: 'error', code: 'invalid_initial_state' });
-          return;
-        }
-
-        // Verify caller actually claims one of the room's seats
-        if (verified.uid !== whiteUid && verified.uid !== blackUid) {
-          sendJson(ws, { type: 'error', code: 'not_a_participant' });
+        const fsResult = await fetchFirestoreRoom(roomCode, rawToken);
+        if (!fsResult.ok && (fsResult.status === 'not_found' || fsResult.status === 'forbidden')) {
+          sendJson(ws, {
+            type: 'error',
+            code: fsResult.status === 'not_found' ? 'room_not_found' : 'not_a_participant',
+          });
           return;
         }
 
         let room = liveRooms.get(roomCode);
-        if (!room) {
-          room = {
-            roomCode,
-            whiteUid,
-            whiteName: whiteName || 'سفید',
-            blackUid,
-            blackName,
-            seq: 1,
-            state: initialState,
-            updatedAt: Date.now(),
-            clients: new Set(),
-          };
-          liveRooms.set(roomCode, room);
-        } else {
-          // Enforce existing room membership; allow binding blackUid once when opponent joins
-          if (room.whiteUid !== whiteUid) {
-            sendJson(ws, { type: 'error', code: 'room_owner_mismatch' });
+        if (fsResult.ok) {
+          const fsData = fsResult.data;
+          if (
+            verified.uid !== fsData.whiteUid &&
+            (fsData.blackUid === '' || verified.uid !== fsData.blackUid)
+          ) {
+            sendJson(ws, { type: 'error', code: 'not_a_participant' });
             return;
           }
-          if (room.blackUid === '' && blackUid !== '' && blackUid !== room.whiteUid) {
-            room.blackUid = blackUid;
-            room.blackName = blackName || verified.name;
-            room.updatedAt = Date.now();
+
+          if (!room) {
+            room = {
+              roomCode,
+              whiteUid: fsData.whiteUid,
+              whiteName: fsData.whiteName || 'سفید',
+              blackUid: fsData.blackUid,
+              blackName: fsData.blackName,
+              seq: 1,
+              state: fsData.state,
+              turnHistory: [],
+              updatedAt: Math.max(Date.now(), fsData.updatedAtMs),
+              clients: new Set(),
+            };
+            liveRooms.set(roomCode, room);
+          } else {
+            if (room.whiteUid !== fsData.whiteUid) {
+              sendJson(ws, { type: 'error', code: 'room_owner_mismatch' });
+              return;
+            }
+            if (room.blackUid === '' && fsData.blackUid !== '' && fsData.blackUid !== room.whiteUid) {
+              room.blackUid = fsData.blackUid;
+              room.blackName = fsData.blackName || verified.name;
+              room.updatedAt = Date.now();
+            }
+            if (verified.uid !== room.whiteUid && verified.uid !== room.blackUid) {
+              sendJson(ws, { type: 'error', code: 'room_full' });
+              return;
+            }
+            if (isFirestoreSnapshotAhead(room.state, room.updatedAt, fsData)) {
+              room.state = fsData.state;
+              room.turnHistory = [];
+              room.seq += 1;
+              room.updatedAt = Math.max(Date.now(), fsData.updatedAtMs);
+            }
+          }
+        } else {
+          // Firestore momentarily unavailable: only allow joining an already-verified live room
+          if (!room) {
+            sendJson(ws, { type: 'error', code: 'room_verification_failed' });
+            return;
           }
           if (verified.uid !== room.whiteUid && verified.uid !== room.blackUid) {
-            sendJson(ws, { type: 'error', code: 'room_full' });
+            sendJson(ws, { type: 'error', code: 'not_a_participant' });
             return;
           }
         }
@@ -669,11 +866,13 @@ async function startServer(): Promise<void> {
         if (session) {
           detachSession(session);
         }
+        clearTimeout(authTimeout);
 
         const role: PlayerColor = verified.uid === room.whiteUid ? 'white' : 'black';
         const newSession: ClientSession = {
           ws,
           uid: verified.uid,
+          idToken: rawToken,
           displayName: role === 'white' ? room.whiteName : room.blackName || verified.name,
           role,
           roomCode,
@@ -711,17 +910,14 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      // 2) Live Move / Roll / Undo / Turn-End / Double Broadcast
-      if (msg.type === 'room:update') {
-        const eventType =
-          typeof msg.eventType === 'string' && VALID_EVENT_TYPES.has(msg.eventType)
-            ? msg.eventType
-            : 'move';
-
-        const nextState = sanitizeAndValidateState(msg.state);
-        if (!nextState) {
-          sendJson(ws, { type: 'room:reject', reason: 'invalid_state', seq: room.seq, state: room.state });
-          return;
+      // 2a) Cryptographic Server-Authoritative Dice Roll
+      if (msg.type === 'room:roll') {
+        const distinctConnectedUids = new Set(Array.from(room.clients).map((c) => c.uid));
+        if (
+          distinctConnectedUids.size < 2 &&
+          (room.state.phase !== 'rolling' || room.state.turn !== session.role)
+        ) {
+          await syncRoomFromFirestore(room, session.idToken);
         }
 
         const cur = room.state;
@@ -729,34 +925,134 @@ async function startServer(): Promise<void> {
           sendJson(ws, { type: 'room:reject', reason: 'match_finished', seq: room.seq, state: cur });
           return;
         }
-
-        // Enforce authoritative turn & phase ownership (when both players share this instance, enforce strict turn order;
-        // if opponent is on a separate scaled instance syncing via Firestore, accept the authenticated participant's valid state)
-        const distinctConnectedUids = new Set(Array.from(room.clients).map((c) => c.uid));
-        const isResign = eventType === 'resign';
-        let allowed = false;
-        if (isResign || distinctConnectedUids.size < 2) {
-          allowed = true;
-        } else if (cur.phase === 'round_over') {
-          allowed = eventType === 'next_round' && nextState.roundNumber === cur.roundNumber + 1;
-        } else if (cur.phase === 'double_offered') {
-          allowed =
-            cur.doubleOfferedBy !== 'none' &&
-            session.role !== cur.doubleOfferedBy &&
-            (eventType === 'double_accept' || eventType === 'double_drop');
-        } else {
-          // rolling or moving: only active turn owner can act
-          allowed = session.role === cur.turn;
+        if (cur.phase !== 'rolling' || cur.turn !== session.role) {
+          sendJson(ws, { type: 'room:reject', reason: 'not_your_turn', seq: room.seq, state: cur });
+          return;
         }
 
-        if (!allowed) {
+        const d1 = crypto.randomInt(1, 7);
+        const d2 = crypto.randomInt(1, 7);
+        const rolled = [d1, d2];
+        const expanded = expandDice(rolled);
+        const curName = cur.turn === 'white' ? room.whiteName : room.blackName || session.displayName;
+        const legalCheck = getLegalMoveOptions(asMatchState(cur), cur.turn, expanded);
+
+        let nextState: SyncedGameState;
+        if (!legalCheck.hasAnyLegalMove) {
+          nextState = {
+            ...cur,
+            turn: opponentOf(cur.turn),
+            phase: 'rolling',
+            dice: rolled,
+            remainingDice: [],
+            lastMoveHighlight: null,
+            lastActionNote: `${curName} تاس ${toPersianDigits(d1)} و ${toPersianDigits(d2)} آورد اما حرکت مجازی ندارد؛ نوبت به حریف می‌رسد.`,
+          };
+        } else {
+          nextState = {
+            ...cur,
+            phase: 'moving',
+            dice: rolled,
+            remainingDice: expanded,
+            lastMoveHighlight: null,
+            lastActionNote: `${curName} تاس ${toPersianDigits(d1)} و ${toPersianDigits(d2)} آورد.`,
+          };
+        }
+
+        room.turnHistory = [];
+        room.seq += 1;
+        room.state = nextState;
+        room.updatedAt = Date.now();
+
+        sendJson(ws, {
+          type: 'room:ack',
+          roomCode: room.roomCode,
+          seq: room.seq,
+          eventType: 'roll',
+          state: nextState,
+        });
+
+        broadcastToRoom(
+          room,
+          {
+            type: 'room:state',
+            roomCode: room.roomCode,
+            seq: room.seq,
+            eventType: 'roll',
+            actorUid: session.uid,
+            actorRole: session.role,
+            state: nextState,
+          },
+          session
+        );
+        return;
+      }
+
+      // 2b) Live Move / Undo / Turn-End / Double / Resign Broadcast (Rule-Validated)
+      if (msg.type === 'room:update') {
+        const eventType =
+          typeof msg.eventType === 'string' && VALID_EVENT_TYPES.has(msg.eventType)
+            ? msg.eventType
+            : '';
+
+        if (!eventType) {
+          sendJson(ws, { type: 'room:reject', reason: 'invalid_event_type', seq: room.seq, state: room.state });
+          return;
+        }
+
+        const nextState = sanitizeAndValidateState(msg.state);
+        if (!nextState) {
+          sendJson(ws, { type: 'room:reject', reason: 'invalid_state', seq: room.seq, state: room.state });
+          return;
+        }
+
+        const distinctConnectedUids = new Set(Array.from(room.clients).map((c) => c.uid));
+        let valid = validateMatchStateTransition(
+          asMatchState(room.state),
+          asMatchState(nextState),
+          session.role,
+          eventType,
+          room.turnHistory
+        );
+
+        // If opponent is syncing via Firestore on another instance/native app, refresh from Firestore before rejecting
+        if (!valid && distinctConnectedUids.size < 2) {
+          const synced = await syncRoomFromFirestore(room, session.idToken);
+          if (synced) {
+            valid = validateMatchStateTransition(
+              asMatchState(room.state),
+              asMatchState(nextState),
+              session.role,
+              eventType,
+              room.turnHistory
+            );
+          }
+        }
+
+        if (!valid) {
           sendJson(ws, {
             type: 'room:reject',
-            reason: 'not_your_turn',
+            reason: room.state.phase === 'match_over' ? 'match_finished' : 'illegal_transition',
             seq: room.seq,
-            state: cur,
+            state: room.state,
           });
           return;
+        }
+
+        const prev = room.state;
+        if (eventType === 'move' || eventType === 'hit' || eventType === 'bear_off') {
+          room.turnHistory.push({
+            points: prev.points.slice(),
+            barWhite: prev.barWhite,
+            barBlack: prev.barBlack,
+            borneOffWhite: prev.borneOffWhite,
+            borneOffBlack: prev.borneOffBlack,
+            remainingDice: prev.remainingDice.slice(),
+          });
+        } else if (eventType === 'undo') {
+          room.turnHistory.pop();
+        } else {
+          room.turnHistory = [];
         }
 
         room.seq += 1;
@@ -815,11 +1111,6 @@ async function startServer(): Promise<void> {
       }
     });
   });
-
-  const isProd =
-    process.env.NODE_ENV === 'production' ||
-    (process.env.NODE_ENV !== 'development' &&
-      fs.existsSync(path.join(DIST_DIR, 'index.html')));
 
   if (isProd) {
     // Serve immutable hashed Vite assets with long cache; never fall back missing assets to index.html

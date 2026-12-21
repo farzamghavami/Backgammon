@@ -1,4 +1,4 @@
-import {
+import type {
   CoreBoardState,
   MatchState,
   MoveDest,
@@ -6,8 +6,9 @@ import {
   MoveSequence,
   PlayerColor,
   SingleMove,
+  TurnSnapshot,
   WinType,
-} from './types';
+} from './types.ts';
 
 export function opponentOf(player: PlayerColor): PlayerColor {
   return player === 'white' ? 'black' : 'white';
@@ -879,4 +880,169 @@ export function commitTurnToOpponent(state: MatchState): MatchState {
 export function toPersianDigits(val: number | string): string {
   const persian = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
   return String(val).replace(/\d/g, (d) => persian[Number(d)]);
+}
+
+function sameNumberArray(a: number[], b: number[], ignoreOrder = false): boolean {
+  if (a.length !== b.length) return false;
+  if (!ignoreOrder) {
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
+  const sa = [...a].sort((x, y) => x - y);
+  const sb = [...b].sort((x, y) => x - y);
+  for (let i = 0; i < sa.length; i++) {
+    if (sa[i] !== sb[i]) return false;
+  }
+  return true;
+}
+
+export function isCanonicalMatchStateEqual(a: MatchState, b: MatchState): boolean {
+  return (
+    sameNumberArray(a.points, b.points, false) &&
+    a.barWhite === b.barWhite &&
+    a.barBlack === b.barBlack &&
+    a.borneOffWhite === b.borneOffWhite &&
+    a.borneOffBlack === b.borneOffBlack &&
+    a.turn === b.turn &&
+    a.phase === b.phase &&
+    sameNumberArray(a.dice, b.dice, false) &&
+    sameNumberArray(a.remainingDice, b.remainingDice, true) &&
+    a.cubeValue === b.cubeValue &&
+    a.cubeOwner === b.cubeOwner &&
+    a.doubleOfferedBy === b.doubleOfferedBy &&
+    a.targetScore === b.targetScore &&
+    a.useDoublingCube === b.useDoublingCube &&
+    a.scoreWhite === b.scoreWhite &&
+    a.scoreBlack === b.scoreBlack &&
+    a.roundNumber === b.roundNumber &&
+    a.crawfordUsed === b.crawfordUsed &&
+    a.isCrawfordGame === b.isCrawfordGame &&
+    a.lastRoundWinner === b.lastRoundWinner &&
+    a.lastRoundPoints === b.lastRoundPoints &&
+    a.lastWinType === b.lastWinType &&
+    a.matchWinner === b.matchWinner
+  );
+}
+
+/**
+ * Validates that transitioning from `cur` to `next` under `eventType` by `actorRole`
+ * obeys official Backgammon rules, turn order, and scoring invariants.
+ */
+export function validateMatchStateTransition(
+  cur: MatchState,
+  next: MatchState,
+  actorRole: PlayerColor,
+  eventType: string,
+  turnHistory: TurnSnapshot[] = []
+): boolean {
+  if (cur.phase === 'match_over') return false;
+  if (cur.targetScore !== next.targetScore || cur.useDoublingCube !== next.useDoublingCube) {
+    return false;
+  }
+
+  if (eventType === 'resign') {
+    if (cur.phase === 'round_over') return false;
+    const winner = opponentOf(actorRole);
+    const winnerScore = winner === 'white' ? cur.scoreWhite : cur.scoreBlack;
+    const handResign = resolveRoundVictory(cur, winner, cur.cubeValue, 'resign', '');
+    const pointsNeeded = Math.max(cur.cubeValue, cur.targetScore - winnerScore);
+    const matchResign = resolveRoundVictory(cur, winner, pointsNeeded, 'resign', '');
+    return (
+      isCanonicalMatchStateEqual(handResign, next) ||
+      isCanonicalMatchStateEqual(matchResign, next)
+    );
+  }
+
+  if (eventType === 'next_round') {
+    if (cur.phase !== 'round_over') return false;
+    return isCanonicalMatchStateEqual(startNextRound(cur), next);
+  }
+
+  if (eventType === 'double_offer') {
+    if (!canOfferDouble(cur, actorRole)) return false;
+    const expected: MatchState = {
+      ...cur,
+      phase: 'double_offered',
+      doubleOfferedBy: actorRole,
+    };
+    return isCanonicalMatchStateEqual(expected, next);
+  }
+
+  if (eventType === 'double_accept') {
+    if (
+      cur.phase !== 'double_offered' ||
+      cur.doubleOfferedBy === 'none' ||
+      actorRole === cur.doubleOfferedBy
+    ) {
+      return false;
+    }
+    const expected: MatchState = {
+      ...cur,
+      cubeValue: cur.cubeValue * 2,
+      cubeOwner: actorRole,
+      phase: 'rolling',
+      doubleOfferedBy: 'none',
+    };
+    return isCanonicalMatchStateEqual(expected, next);
+  }
+
+  if (eventType === 'double_drop') {
+    if (
+      cur.phase !== 'double_offered' ||
+      cur.doubleOfferedBy === 'none' ||
+      actorRole === cur.doubleOfferedBy
+    ) {
+      return false;
+    }
+    const expected = resolveRoundVictory(cur, cur.doubleOfferedBy, cur.cubeValue, 'drop', '');
+    return isCanonicalMatchStateEqual(expected, next);
+  }
+
+  if (eventType === 'turn_end') {
+    if (cur.phase !== 'moving' || actorRole !== cur.turn) return false;
+    const legal = getLegalMoveOptions(cur, cur.turn, cur.remainingDice);
+    if (legal.hasAnyLegalMove) return false;
+    return isCanonicalMatchStateEqual(commitTurnToOpponent(cur), next);
+  }
+
+  if (eventType === 'undo') {
+    if (cur.phase !== 'moving' || actorRole !== cur.turn || turnHistory.length === 0) {
+      return false;
+    }
+    const prev = turnHistory[turnHistory.length - 1];
+    const expected: MatchState = {
+      ...cur,
+      points: prev.points,
+      barWhite: prev.barWhite,
+      barBlack: prev.barBlack,
+      borneOffWhite: prev.borneOffWhite,
+      borneOffBlack: prev.borneOffBlack,
+      remainingDice: prev.remainingDice,
+    };
+    return isCanonicalMatchStateEqual(expected, next);
+  }
+
+  if (
+    eventType === 'move' ||
+    eventType === 'hit' ||
+    eventType === 'bear_off' ||
+    eventType === 'round_over' ||
+    eventType === 'match_over'
+  ) {
+    if (cur.phase !== 'moving' || actorRole !== cur.turn) return false;
+    const legal = getLegalMoveOptions(cur, cur.turn, cur.remainingDice);
+    for (const opts of legal.byOrigin.values()) {
+      for (const opt of opts) {
+        const { nextState } = executeStepsOnState(cur, opt.steps, '');
+        if (isCanonicalMatchStateEqual(nextState, next)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  return false;
 }

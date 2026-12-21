@@ -16,6 +16,7 @@ import {
   joinOnlineRoomByCode,
   subscribeMyRooms,
   subscribePublicRooms,
+  syncUnrecordedFinishedMatches,
 } from '../firebase/firebase';
 import { toPersianDigits } from '../game/engine';
 import { OnlineRoom } from '../game/types';
@@ -24,6 +25,7 @@ interface OnlineLobbyViewProps {
   user: User | null;
   authReady: boolean;
   initialJoinCode?: string;
+  initialFeedback?: string | null;
   onSignIn: () => Promise<void>;
   onEnterRoom: (roomCode: string) => void;
 }
@@ -32,6 +34,7 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
   user,
   authReady,
   initialJoinCode = '',
+  initialFeedback = null,
   onSignIn,
   onEnterRoom,
 }) => {
@@ -48,7 +51,7 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
   // Join by code state
   const [codeInput, setCodeInput] = useState(initialJoinCode);
   const [joining, setJoining] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(initialFeedback);
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -57,7 +60,14 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
   }, [initialJoinCode]);
 
   useEffect(() => {
+    if (initialFeedback) {
+      setFeedback(initialFeedback);
+    }
+  }, [initialFeedback]);
+
+  useEffect(() => {
     if (!authReady || !user) return;
+    void syncUnrecordedFinishedMatches(user.uid);
     setLoadingRooms(true);
     const unsubPublic = subscribePublicRooms(
       (rooms) => {

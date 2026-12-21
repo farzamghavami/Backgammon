@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MessageSquare, Send, X } from 'lucide-react';
+import { toPersianDigits } from '../game/engine';
 import { RoomChatMessage } from '../game/types';
 
 interface RoomChatPanelProps {
@@ -25,21 +26,34 @@ export const RoomChatPanel: React.FC<RoomChatPanelProps> = ({
 }) => {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [openMobile, setOpenMobile] = useState(false);
+  const [lastSeenMobileCount, setLastSeenMobileCount] = useState(messages.length);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
+  useEffect(() => {
+    if (openMobile) {
+      setLastSeenMobileCount(messages.length);
+    }
+  }, [openMobile, messages.length]);
+
+  const unreadMobileCount = Math.max(0, messages.length - lastSeenMobileCount);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = text.trim();
     if (!cleaned || sending) return;
     setSending(true);
+    setSendError(null);
     try {
       await onSend(cleaned.slice(0, 160), 'chat');
       setText('');
+    } catch {
+      setSendError('ارسال پیام انجام نشد. اتصال اینترنت را بررسی کنید.');
     } finally {
       setSending(false);
     }
@@ -48,8 +62,11 @@ export const RoomChatPanel: React.FC<RoomChatPanelProps> = ({
   const handleQuick = async (val: string, kind: 'chat' | 'emoji') => {
     if (sending) return;
     setSending(true);
+    setSendError(null);
     try {
       await onSend(val, kind);
+    } catch {
+      setSendError('ارسال پیام انجام نشد.');
     } finally {
       setSending(false);
     }
@@ -138,6 +155,12 @@ export const RoomChatPanel: React.FC<RoomChatPanelProps> = ({
         ))}
       </div>
 
+      {sendError && (
+        <div className="px-3 py-1.5 bg-[#5E1B16]/70 border-t border-[#E07A6F]/30 text-[11px] text-[#FAF5EC]">
+          {sendError}
+        </div>
+      )}
+
       {/* Custom message input */}
       <form
         onSubmit={handleSubmit}
@@ -178,6 +201,11 @@ export const RoomChatPanel: React.FC<RoomChatPanelProps> = ({
           >
             <MessageSquare className="w-4 h-4" />
             <span>گفتگو و ایموجی اتاق</span>
+            {unreadMobileCount > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#C99A49] text-[#18110C] text-[10px] font-bold flex items-center justify-center tabular-nums-fa">
+                {toPersianDigits(Math.min(unreadMobileCount, 99))}
+              </span>
+            )}
           </button>
         ) : (
           <div className="mt-2">{chatBody}</div>

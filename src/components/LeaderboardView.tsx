@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import { Award, LogIn, RefreshCw, Trophy } from 'lucide-react';
-import { fetchLeaderboard } from '../firebase/firebase';
+import {
+  fetchLeaderboard,
+  getPlayerProfile,
+  syncUnrecordedFinishedMatches,
+} from '../firebase/firebase';
 import { toPersianDigits } from '../game/engine';
 import { PlayerProfile } from '../game/types';
 
@@ -17,6 +21,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onSignIn,
 }) => {
   const [players, setPlayers] = useState<PlayerProfile[]>([]);
+  const [fallbackMyProfile, setFallbackMyProfile] = useState<PlayerProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -25,8 +30,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
+      await syncUnrecordedFinishedMatches(user.uid);
       const list = await fetchLeaderboard();
       setPlayers(list);
+      if (!list.some((p) => p.uid === user.uid)) {
+        const mine = await getPlayerProfile(user.uid).catch(() => null);
+        setFallbackMyProfile(mine);
+      } else {
+        setFallbackMyProfile(null);
+      }
     } catch {
       setErrorMsg('دریافت جدول رده‌بندی با خطا مواجه شد.');
     } finally {
@@ -73,7 +85,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   }
 
   const myRankIdx = players.findIndex((p) => p.uid === user.uid);
-  const myProfile = myRankIdx >= 0 ? players[myRankIdx] : null;
+  const myProfile = myRankIdx >= 0 ? players[myRankIdx] : fallbackMyProfile;
 
   return (
     <div className="max-w-5xl mx-auto py-8 px-4 sm:px-6 space-y-6">
@@ -104,7 +116,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <Award className="w-6 h-6 text-[#C99A49] shrink-0" />
             <div>
               <div className="text-sm font-bold text-[#FAF5EC]">
-                جایگاه فعلی شما: رتبه {toPersianDigits(myRankIdx + 1)}
+                {myRankIdx >= 0
+                  ? `جایگاه فعلی شما: رتبه ${toPersianDigits(myRankIdx + 1)}`
+                  : 'آمار فعلی شما (خارج از ۳۰ نفر برتر)'}
               </div>
               <div className="text-xs text-[#C8B9A4] mt-0.5 tabular-nums-fa">
                 امتیاز {toPersianDigits(myProfile.rating)} ·{' '}

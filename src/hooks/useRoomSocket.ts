@@ -26,7 +26,8 @@ interface UseRoomSocketOptions {
   roomMeta: OnlineRoom | null;
   currentState?: MatchState | null;
   onRemoteState: (state: MatchState, eventType: SocketEventType, seq: number) => void;
-  onServerSync: (state: MatchState, seq: number) => void;
+  onServerRoll?: (state: MatchState, seq: number) => void;
+  onServerSync: (state: MatchState, seq: number, isReject: boolean) => void;
   onLiveChat?: (message: RoomChatMessage) => void;
 }
 
@@ -67,6 +68,7 @@ export function useRoomSocket({
   roomMeta,
   currentState,
   onRemoteState,
+  onServerRoll,
   onServerSync,
   onLiveChat,
 }: UseRoomSocketOptions) {
@@ -83,6 +85,7 @@ export function useRoomSocket({
   );
 
   const onRemoteStateRef = useRef(onRemoteState);
+  const onServerRollRef = useRef(onServerRoll);
   const onServerSyncRef = useRef(onServerSync);
   const onLiveChatRef = useRef(onLiveChat);
   const roomMetaRef = useRef(roomMeta);
@@ -91,6 +94,10 @@ export function useRoomSocket({
   useEffect(() => {
     onRemoteStateRef.current = onRemoteState;
   }, [onRemoteState]);
+
+  useEffect(() => {
+    onServerRollRef.current = onServerRoll;
+  }, [onServerRoll]);
 
   useEffect(() => {
     onServerSyncRef.current = onServerSync;
@@ -108,8 +115,18 @@ export function useRoomSocket({
     currentStateRef.current = currentState;
   }, [currentState]);
 
+  const sendRollRequest = useCallback((): boolean => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN && joinedRef.current) {
+      ws.send(JSON.stringify({ type: 'room:roll' }));
+      return true;
+    }
+    return false;
+  }, []);
+
   const sendStateUpdate = useCallback(
     (state: MatchState, eventType: SocketEventType) => {
+      if (eventType === 'roll') return;
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN && joinedRef.current) {
         ws.send(
@@ -261,6 +278,23 @@ export function useRoomSocket({
                 turnUndoStack: [],
                 lastMoveHighlight: serverState.lastMoveHighlight ?? null,
               },
+              seq,
+              false
+            );
+          }
+          return;
+        }
+
+        if (data.type === 'room:ack') {
+          if (data.eventType === 'roll' && data.state && onServerRollRef.current) {
+            const rolledState = data.state as MatchState;
+            const seq = typeof data.seq === 'number' ? data.seq : 0;
+            onServerRollRef.current(
+              {
+                ...rolledState,
+                turnUndoStack: [],
+                lastMoveHighlight: rolledState.lastMoveHighlight ?? null,
+              },
               seq
             );
           }
@@ -297,7 +331,8 @@ export function useRoomSocket({
               turnUndoStack: [],
               lastMoveHighlight: authState.lastMoveHighlight ?? null,
             },
-            seq
+            seq,
+            true
           );
           return;
         }
@@ -383,6 +418,7 @@ export function useRoomSocket({
   return {
     connected,
     onlineUids,
+    sendRollRequest,
     sendStateUpdate,
     sendLiveChat,
   };

@@ -34,6 +34,38 @@ service cloud.firestore {
       return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
     }
 
+    function isValidPointVal(v) {
+      return v is number && v >= -15 && v <= 15;
+    }
+
+    function areValidPoints(pts) {
+      return pts is list && pts.size() == 24
+        && isValidPointVal(pts[0]) && isValidPointVal(pts[1]) && isValidPointVal(pts[2]) && isValidPointVal(pts[3])
+        && isValidPointVal(pts[4]) && isValidPointVal(pts[5]) && isValidPointVal(pts[6]) && isValidPointVal(pts[7])
+        && isValidPointVal(pts[8]) && isValidPointVal(pts[9]) && isValidPointVal(pts[10]) && isValidPointVal(pts[11])
+        && isValidPointVal(pts[12]) && isValidPointVal(pts[13]) && isValidPointVal(pts[14]) && isValidPointVal(pts[15])
+        && isValidPointVal(pts[16]) && isValidPointVal(pts[17]) && isValidPointVal(pts[18]) && isValidPointVal(pts[19])
+        && isValidPointVal(pts[20]) && isValidPointVal(pts[21]) && isValidPointVal(pts[22]) && isValidPointVal(pts[23]);
+    }
+
+    function isValidDieVal(d) {
+      return d is number && d >= 1 && d <= 6;
+    }
+
+    function areValidDice(dice) {
+      return dice is list && dice.size() <= 2
+        && (dice.size() < 1 || isValidDieVal(dice[0]))
+        && (dice.size() < 2 || isValidDieVal(dice[1]));
+    }
+
+    function areValidRemainingDice(rd) {
+      return rd is list && rd.size() <= 4
+        && (rd.size() < 1 || isValidDieVal(rd[0]))
+        && (rd.size() < 2 || isValidDieVal(rd[1]))
+        && (rd.size() < 3 || isValidDieVal(rd[2]))
+        && (rd.size() < 4 || isValidDieVal(rd[3]));
+    }
+
     // -------------------------------------------------------------------------
     // Validation Blueprints
     // -------------------------------------------------------------------------
@@ -92,18 +124,15 @@ service cloud.firestore {
         && data.whiteName is string && data.whiteName.size() >= 1 && data.whiteName.size() <= 60
         && data.blackUid is string && data.blackUid.size() <= 128
         && data.blackName is string && data.blackName.size() <= 60
-        && data.points is list && data.points.size() == 24
-        && data.points[0] is number && data.points[23] is number
+        && areValidPoints(data.points)
         && data.barWhite is number && data.barWhite >= 0 && data.barWhite <= 15
         && data.barBlack is number && data.barBlack >= 0 && data.barBlack <= 15
         && data.borneOffWhite is number && data.borneOffWhite >= 0 && data.borneOffWhite <= 15
         && data.borneOffBlack is number && data.borneOffBlack >= 0 && data.borneOffBlack <= 15
         && data.turn in ['white', 'black']
         && data.phase in ['rolling', 'moving', 'double_offered', 'round_over', 'match_over']
-        && data.dice is list && data.dice.size() <= 2
-        && (data.dice.size() == 0 || (data.dice[0] is number && data.dice[0] >= 1 && data.dice[0] <= 6))
-        && data.remainingDice is list && data.remainingDice.size() <= 4
-        && (data.remainingDice.size() == 0 || (data.remainingDice[0] is number && data.remainingDice[0] >= 1 && data.remainingDice[0] <= 6))
+        && areValidDice(data.dice)
+        && areValidRemainingDice(data.remainingDice)
         && data.cubeValue in [1, 2, 4, 8, 16, 32, 64]
         && data.cubeOwner in ['center', 'white', 'black']
         && data.doubleOfferedBy in ['none', 'white', 'black']
@@ -181,6 +210,38 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+
+      // Idempotent per-match record tied strictly to a finished room the user played in
+      match /matchRecords/{roomCode} {
+        allow get: if isSignedIn() && isValidId(uid) && uid == request.auth.uid && isValidRoomCode(roomCode);
+        allow list: if isSignedIn() && isValidId(uid) && uid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(uid)
+          && uid == request.auth.uid
+          && isValidRoomCode(roomCode)
+          && incoming().keys().hasAll(['roomCode', 'won', 'recordedAt'])
+          && incoming().keys().hasOnly(['roomCode', 'won', 'recordedAt'])
+          && incoming().roomCode == roomCode
+          && incoming().won is bool
+          && incoming().recordedAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && get(/databases/$(database)/documents/rooms/$(roomCode)).data.lobbyState == 'finished'
+          && isRoomParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data)
+          && (
+            (incoming().won == true &&
+              ((get(/databases/$(database)/documents/rooms/$(roomCode)).data.matchWinner == 'white'
+                && get(/databases/$(database)/documents/rooms/$(roomCode)).data.whiteUid == uid) ||
+               (get(/databases/$(database)/documents/rooms/$(roomCode)).data.matchWinner == 'black'
+                && get(/databases/$(database)/documents/rooms/$(roomCode)).data.blackUid == uid)))
+            ||
+            (incoming().won == false &&
+              ((get(/databases/$(database)/documents/rooms/$(roomCode)).data.matchWinner == 'white'
+                && get(/databases/$(database)/documents/rooms/$(roomCode)).data.blackUid == uid) ||
+               (get(/databases/$(database)/documents/rooms/$(roomCode)).data.matchWinner == 'black'
+                && get(/databases/$(database)/documents/rooms/$(roomCode)).data.whiteUid == uid)))
+          );
+        allow update, delete: if false;
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -241,7 +302,7 @@ service cloud.firestore {
             && incoming().blackName.size() >= 1
             && incoming().lobbyState == 'playing'
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'blackUid', 'blackName', 'lobbyState', 'lastActionNote', 'updatedAt'
+              'blackUid', 'blackName', 'lobbyState', 'turn', 'lastActionNote', 'updatedAt'
             ])
           )
           ||
@@ -251,6 +312,15 @@ service cloud.firestore {
             && isRoomParticipant(existing())
             && incoming().blackUid == existing().blackUid
             && incoming().blackName == existing().blackName
+            && incoming().scoreWhite >= existing().scoreWhite
+            && incoming().scoreBlack >= existing().scoreBlack
+            && (
+              incoming().roundNumber == existing().roundNumber
+              || (
+                existing().phase == 'round_over'
+                && incoming().roundNumber == existing().roundNumber + 1
+              )
+            )
             && (
               incoming().lobbyState == 'playing'
               || (

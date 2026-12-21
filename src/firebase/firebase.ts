@@ -21,7 +21,6 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
   getFirestore,
   initializeFirestore,
@@ -29,6 +28,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -102,7 +102,17 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+function buildFirestoreErrorInfo(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FirestoreErrorInfo {
+  return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
@@ -119,21 +129,16 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
 }
 
-// Startup connectivity test (required by Firebase Integration guidelines)
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
+function logFirestoreListenerError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): void {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
+  console.error('Firestore Listener Error: ', JSON.stringify(errInfo));
 }
-testConnection();
 
 export function subscribeAuth(cb: (user: User | null) => void): Unsubscribe {
   return onAuthStateChanged(auth, cb);
@@ -221,6 +226,16 @@ export async function ensurePlayerProfile(user: User): Promise<PlayerProfile> {
   }
 }
 
+export async function getPlayerProfile(uid: string): Promise<PlayerProfile | null> {
+  const path = `profiles/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'profiles', uid));
+    return snap.exists() ? (snap.data() as PlayerProfile) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export async function fetchLeaderboard(): Promise<PlayerProfile[]> {
   const path = 'profiles';
   try {
@@ -239,38 +254,112 @@ export async function fetchLeaderboard(): Promise<PlayerProfile[]> {
 
 export async function recordMatchResultForMe(
   uid: string,
-  won: boolean,
-  bonusMultiplier: number = 1
+  roomCode: string
 ): Promise<PlayerProfile | null> {
   const path = `profiles/${uid}`;
-  const ref = doc(db, 'profiles', uid);
-  try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    const cur = snap.data() as PlayerProfile;
-    const baseDelta = won ? 20 + (bonusMultiplier - 1) * 8 : -16;
-    const clampedDelta = Math.max(-50, Math.min(50, baseDelta));
-    const nextRating = Math.max(100, Math.min(4000, cur.rating + clampedDelta));
-    const nextWins = cur.wins + (won ? 1 : 0);
-    const nextLosses = cur.losses + (won ? 0 : 1);
-    const nextGames = nextWins + nextLosses;
+  const profileRef = doc(db, 'profiles', uid);
+  const roomRef = doc(db, 'rooms', roomCode);
+  const recordRef = doc(db, 'profiles', uid, 'matchRecords', roomCode);
 
-    await updateDoc(ref, {
-      rating: nextRating,
-      wins: nextWins,
-      losses: nextLosses,
-      gamesPlayed: nextGames,
-      updatedAt: serverTimestamp(),
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [roomSnap, profileSnap, recordSnap] = await Promise.all([
+        tx.get(roomRef),
+        tx.get(profileRef),
+        tx.get(recordRef),
+      ]);
+
+      if (!profileSnap.exists()) return null;
+      const cur = profileSnap.data() as PlayerProfile;
+
+      // Already recorded idempotently
+      if (recordSnap.exists()) {
+        return cur;
+      }
+
+      if (!roomSnap.exists()) return null;
+      const room = roomSnap.data() as OnlineRoom;
+      if (
+        room.lobbyState !== 'finished' ||
+        (room.matchWinner !== 'white' && room.matchWinner !== 'black')
+      ) {
+        return null;
+      }
+
+      const myColor =
+        room.whiteUid === uid ? 'white' : room.blackUid === uid ? 'black' : null;
+      if (!myColor) return null;
+
+      const won = room.matchWinner === myColor;
+      const bonusMultiplier =
+        room.lastWinType === 'backgammon'
+          ? 3
+          : room.lastWinType === 'gammon'
+          ? 2
+          : 1;
+
+      const baseDelta = won ? 20 + (bonusMultiplier - 1) * 8 : -16;
+      const clampedDelta = Math.max(-50, Math.min(50, baseDelta));
+      const nextRating = Math.max(100, Math.min(4000, cur.rating + clampedDelta));
+      const nextWins = cur.wins + (won ? 1 : 0);
+      const nextLosses = cur.losses + (won ? 0 : 1);
+      const nextGames = nextWins + nextLosses;
+
+      tx.set(recordRef, {
+        roomCode,
+        won,
+        recordedAt: serverTimestamp(),
+      });
+
+      tx.update(profileRef, {
+        rating: nextRating,
+        wins: nextWins,
+        losses: nextLosses,
+        gamesPlayed: nextGames,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        ...cur,
+        rating: nextRating,
+        wins: nextWins,
+        losses: nextLosses,
+        gamesPlayed: nextGames,
+      };
     });
-    return {
-      ...cur,
-      rating: nextRating,
-      wins: nextWins,
-      losses: nextLosses,
-      gamesPlayed: nextGames,
-    };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncUnrecordedFinishedMatches(uid: string): Promise<void> {
+  try {
+    const [whiteSnap, blackSnap, recordsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'rooms'), where('whiteUid', '==', uid), limit(10))),
+      getDocs(query(collection(db, 'rooms'), where('blackUid', '==', uid), limit(10))),
+      getDocs(collection(db, 'profiles', uid, 'matchRecords')),
+    ]);
+
+    const recordedCodes = new Set(recordsSnap.docs.map((d) => d.id));
+    const finishedRooms = new Map<string, OnlineRoom>();
+    for (const snap of [whiteSnap, blackSnap]) {
+      for (const d of snap.docs) {
+        const room = d.data() as OnlineRoom;
+        if (
+          room.lobbyState === 'finished' &&
+          (room.matchWinner === 'white' || room.matchWinner === 'black') &&
+          !recordedCodes.has(room.roomCode)
+        ) {
+          finishedRooms.set(room.roomCode, room);
+        }
+      }
+    }
+
+    for (const roomCode of finishedRooms.keys()) {
+      await recordMatchResultForMe(uid, roomCode).catch(() => {});
+    }
+  } catch {
+    // Non-critical background sync; ignore offline/transient errors
   }
 }
 
@@ -346,31 +435,40 @@ export async function joinOnlineRoomByCode(
   const path = `rooms/${roomCode}`;
   const ref = doc(db, 'rooms', roomCode);
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      return { status: 'not_found', roomCode };
-    }
-    const data = snap.data() as OnlineRoom;
-    if (data.whiteUid === user.uid || data.blackUid === user.uid) {
-      return { status: 'rejoined', roomCode };
-    }
-    if (
-      (data.lobbyState !== 'public_waiting' && data.lobbyState !== 'private_waiting') ||
-      data.blackUid !== ''
-    ) {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        return { status: 'not_found' as const, roomCode };
+      }
+      const data = snap.data() as OnlineRoom;
+      if (data.whiteUid === user.uid || data.blackUid === user.uid) {
+        return { status: 'rejoined' as const, roomCode };
+      }
+      if (
+        (data.lobbyState !== 'public_waiting' && data.lobbyState !== 'private_waiting') ||
+        data.blackUid !== ''
+      ) {
+        return { status: 'full' as const, roomCode };
+      }
+
+      const joinerName = sanitizeDisplayName(user.displayName);
+      const openingTurn = Math.random() < 0.5 ? 'white' : 'black';
+      const starterLabel = openingTurn === 'white' ? 'سفید' : 'سیاه';
+      tx.update(ref, {
+        blackUid: user.uid,
+        blackName: joinerName,
+        lobbyState: 'playing',
+        turn: openingTurn,
+        lastActionNote: `${joinerName} به میز پیوست! نوبت مهره ${starterLabel} است.`,
+        updatedAt: serverTimestamp(),
+      });
+      return { status: 'joined' as const, roomCode };
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('permission-denied') || msg.includes('PERMISSION_DENIED')) {
       return { status: 'full', roomCode };
     }
-
-    const joinerName = sanitizeDisplayName(user.displayName);
-    await updateDoc(ref, {
-      blackUid: user.uid,
-      blackName: joinerName,
-      lobbyState: 'playing',
-      lastActionNote: `${joinerName} به میز پیوست! نوبت مهره سفید است.`,
-      updatedAt: serverTimestamp(),
-    });
-    return { status: 'joined', roomCode };
-  } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -386,37 +484,57 @@ export async function cancelWaitingRoom(roomCode: string): Promise<void> {
 
 export async function pushOnlineRoomState(
   roomCode: string,
-  nextState: MatchState
+  nextState: MatchState,
+  options?: { isNextRound?: boolean }
 ): Promise<void> {
   const path = `rooms/${roomCode}`;
   const isFinished = nextState.phase === 'match_over';
+  const payload = {
+    lobbyState: isFinished ? ('finished' as const) : ('playing' as const),
+    points: nextState.points,
+    barWhite: nextState.barWhite,
+    barBlack: nextState.barBlack,
+    borneOffWhite: nextState.borneOffWhite,
+    borneOffBlack: nextState.borneOffBlack,
+    turn: nextState.turn,
+    phase: nextState.phase,
+    dice: nextState.dice,
+    remainingDice: nextState.remainingDice,
+    cubeValue: nextState.cubeValue,
+    cubeOwner: nextState.cubeOwner,
+    doubleOfferedBy: nextState.doubleOfferedBy,
+    scoreWhite: nextState.scoreWhite,
+    scoreBlack: nextState.scoreBlack,
+    roundNumber: nextState.roundNumber,
+    crawfordUsed: nextState.crawfordUsed,
+    isCrawfordGame: nextState.isCrawfordGame,
+    lastRoundWinner: nextState.lastRoundWinner,
+    lastRoundPoints: nextState.lastRoundPoints,
+    lastWinType: nextState.lastWinType,
+    matchWinner: nextState.matchWinner,
+    lastActionNote: (nextState.lastActionNote || '').slice(0, 140),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await updateDoc(doc(db, 'rooms', roomCode), {
-      lobbyState: isFinished ? 'finished' : 'playing',
-      points: nextState.points,
-      barWhite: nextState.barWhite,
-      barBlack: nextState.barBlack,
-      borneOffWhite: nextState.borneOffWhite,
-      borneOffBlack: nextState.borneOffBlack,
-      turn: nextState.turn,
-      phase: nextState.phase,
-      dice: nextState.dice,
-      remainingDice: nextState.remainingDice,
-      cubeValue: nextState.cubeValue,
-      cubeOwner: nextState.cubeOwner,
-      doubleOfferedBy: nextState.doubleOfferedBy,
-      scoreWhite: nextState.scoreWhite,
-      scoreBlack: nextState.scoreBlack,
-      roundNumber: nextState.roundNumber,
-      crawfordUsed: nextState.crawfordUsed,
-      isCrawfordGame: nextState.isCrawfordGame,
-      lastRoundWinner: nextState.lastRoundWinner,
-      lastRoundPoints: nextState.lastRoundPoints,
-      lastWinType: nextState.lastWinType,
-      matchWinner: nextState.matchWinner,
-      lastActionNote: (nextState.lastActionNote || '').slice(0, 140),
-      updatedAt: serverTimestamp(),
-    });
+    const ref = doc(db, 'rooms', roomCode);
+    if (options?.isNextRound) {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        const cur = snap.data() as OnlineRoom;
+        if (
+          cur.lobbyState === 'finished' ||
+          cur.phase !== 'round_over' ||
+          cur.roundNumber !== nextState.roundNumber - 1
+        ) {
+          return;
+        }
+        tx.update(ref, payload);
+      });
+      return;
+    }
+    await updateDoc(ref, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -439,8 +557,8 @@ export function subscribePublicRooms(
       onUpdate(list);
     },
     (err) => {
+      logFirestoreListenerError(err, OperationType.LIST, path);
       if (onError) onError(err);
-      handleFirestoreError(err, OperationType.LIST, path);
     }
   );
 }
@@ -472,7 +590,7 @@ export function subscribeMyRooms(
       whiteRooms = snap.docs.map((d) => d.data() as OnlineRoom);
       emit();
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+    (err) => logFirestoreListenerError(err, OperationType.LIST, path)
   );
 
   const unsub2 = onSnapshot(
@@ -481,7 +599,7 @@ export function subscribeMyRooms(
       blackRooms = snap.docs.map((d) => d.data() as OnlineRoom);
       emit();
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+    (err) => logFirestoreListenerError(err, OperationType.LIST, path)
   );
 
   return () => {
@@ -506,8 +624,8 @@ export function subscribeOnlineRoom(
       }
     },
     (err) => {
+      logFirestoreListenerError(err, OperationType.GET, path);
       if (onError) onError(err);
-      handleFirestoreError(err, OperationType.GET, path);
     }
   );
 }
@@ -527,7 +645,7 @@ export function subscribeRoomMessages(
       }));
       onUpdate(list);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, path)
+    (err) => logFirestoreListenerError(err, OperationType.LIST, path)
   );
 }
 

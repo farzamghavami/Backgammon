@@ -127,7 +127,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
-  const [syncingMove] = useState(false);
+  const [waitingError, setWaitingError] = useState<string | null>(null);
+  const [syncingMove, setSyncingMove] = useState(false);
 
   // Shared UI state
   const [selectedOrigin, setSelectedOrigin] = useState<MoveOrigin | null>(null);
@@ -136,26 +137,60 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const [showPointNumbers, setShowPointNumbers] = useState(true);
   const [confirmResign, setConfirmResign] = useState(false);
   const [landscapeChatOpen, setLandscapeChatOpen] = useState(false);
+  const [lastSeenLandscapeChatCount, setLastSeenLandscapeChatCount] = useState(0);
   const { isPortraitPhone, isLandscapePhone, requestLandscapeMode } =
     useMobileLandscape();
 
   const aiTimersRef = useRef<number[]>([]);
   const diceAnimTimerRef = useRef<number | null>(null);
   const offlineSaveTimerRef = useRef<number | null>(null);
+  const offlineStateRef = useRef<MatchState>(offlineState);
   const prevOnlineMsgCountRef = useRef<number>(0);
   const lastAppliedSigRef = useRef<string>('');
   const recordedMatchRef = useRef<string | null>(null);
   const liveOnlineStateRef = useRef<MatchState | null>(null);
   const lastLocalActionAtRef = useRef<number>(0);
   const lastRemoteWsAtRef = useRef<number>(0);
+  const lastRemoteFirestoreAtRef = useRef<number>(0);
   const wsConnectedRef = useRef<boolean>(false);
-  const pendingFirestoreStateRef = useRef<MatchState | null>(null);
+  const pendingFirestoreStateRef = useRef<{
+    state: MatchState;
+    isNextRound: boolean;
+  } | null>(null);
   const flushingFirestoreRef = useRef<boolean>(false);
   const roomFinishedPersistedRef = useRef<boolean>(false);
 
   useEffect(() => {
     liveOnlineStateRef.current = liveOnlineState;
   }, [liveOnlineState]);
+
+  useEffect(() => {
+    offlineStateRef.current = offlineState;
+  }, [offlineState]);
+
+  const flushOfflineSave = useCallback(() => {
+    if (mode === 'online') return;
+    if (offlineSaveTimerRef.current !== null) {
+      window.clearTimeout(offlineSaveTimerRef.current);
+      offlineSaveTimerRef.current = null;
+    }
+    const latest = offlineStateRef.current;
+    try {
+      if (latest.phase === 'match_over') {
+        localStorage.removeItem(OFFLINE_SAVE_KEY);
+      } else {
+        const payload: OfflineSavedSession = {
+          mode,
+          aiDifficulty,
+          state: { ...latest, turnUndoStack: [] },
+          savedAt: Date.now(),
+        };
+        localStorage.setItem(OFFLINE_SAVE_KEY, JSON.stringify(payload));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [mode, aiDifficulty]);
 
   const clearAITimers = useCallback(() => {
     for (const t of aiTimersRef.current) {
@@ -165,16 +200,26 @@ export const GameArena: React.FC<GameArenaProps> = ({
   }, []);
 
   useEffect(() => {
+    const handlePageHide = () => {
+      flushOfflineSave();
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
     return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       clearAITimers();
       if (diceAnimTimerRef.current !== null) {
         window.clearTimeout(diceAnimTimerRef.current);
       }
-      if (offlineSaveTimerRef.current !== null) {
-        window.clearTimeout(offlineSaveTimerRef.current);
-      }
+      flushOfflineSave();
     };
-  }, [clearAITimers]);
+  }, [clearAITimers, flushOfflineSave]);
+
+  const handleExitArena = useCallback(() => {
+    flushOfflineSave();
+    onExit();
+  }, [flushOfflineSave, onExit]);
 
   // Persist offline match state cleanly (debounced so localStorage I/O never stalls animations)
   useEffect(() => {
@@ -184,30 +229,16 @@ export const GameArena: React.FC<GameArenaProps> = ({
     }
     offlineSaveTimerRef.current = window.setTimeout(() => {
       offlineSaveTimerRef.current = null;
-      try {
-        if (offlineState.phase === 'match_over') {
-          localStorage.removeItem(OFFLINE_SAVE_KEY);
-        } else {
-          const payload: OfflineSavedSession = {
-            mode,
-            aiDifficulty,
-            state: { ...offlineState, turnUndoStack: [] },
-            savedAt: Date.now(),
-          };
-          localStorage.setItem(OFFLINE_SAVE_KEY, JSON.stringify(payload));
-        }
-      } catch {
-        // Ignore storage quota errors
-      }
+      flushOfflineSave();
     }, 350);
-  }, [mode, aiDifficulty, offlineState]);
+  }, [mode, aiDifficulty, offlineState, flushOfflineSave]);
 
   // Coalesced background Firestore persistence (guarantees in-order writes without blocking taps)
   const persistOnlineStateToFirestore = useCallback(
-    (nextState: MatchState) => {
+    (nextState: MatchState, isNextRound: boolean = false) => {
       if (mode !== 'online' || !onlineRoomCode) return;
       if (roomFinishedPersistedRef.current) return;
-      pendingFirestoreStateRef.current = nextState;
+      pendingFirestoreStateRef.current = { state: nextState, isNextRound };
 
       if (flushingFirestoreRef.current) return;
       flushingFirestoreRef.current = true;
@@ -219,8 +250,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
             pendingFirestoreStateRef.current = null;
             if (roomFinishedPersistedRef.current) break;
             try {
-              await pushOnlineRoomState(onlineRoomCode, toPersist);
-              if (toPersist.phase === 'match_over') {
+              await pushOnlineRoomState(onlineRoomCode, toPersist.state, {
+                isNextRound: toPersist.isNextRound,
+              });
+              if (toPersist.state.phase === 'match_over') {
                 roomFinishedPersistedRef.current = true;
               }
             } catch {
@@ -285,28 +318,71 @@ export const GameArena: React.FC<GameArenaProps> = ({
     [triggerDiceAnim]
   );
 
-  // Handle authoritative server sync on WebSocket join / reconnect / reject
-  const handleServerSocketSync = useCallback((serverState: MatchState) => {
-    const local = liveOnlineStateRef.current;
-    const msSinceLocal = Date.now() - lastLocalActionAtRef.current;
-    // Never revert an active optimistic local roll/move that just happened
-    if (local && msSinceLocal < 2500) {
-      return;
-    }
-    const sig = buildMatchStateSignature(serverState);
-    if (
-      !local ||
-      serverState.roundNumber > local.roundNumber ||
-      serverState.scoreWhite + serverState.scoreBlack >
-        local.scoreWhite + local.scoreBlack ||
-      serverState.phase === 'match_over' ||
-      msSinceLocal > 2500
-    ) {
+  // Handle server-authoritative dice roll acknowledgment for active player
+  const handleServerRollAck = useCallback(
+    (rolledState: MatchState) => {
+      setSyncingMove(false);
+      const sig = buildMatchStateSignature(rolledState);
+      lastLocalActionAtRef.current = Date.now();
       lastRemoteWsAtRef.current = Date.now();
       lastAppliedSigRef.current = sig;
-      setLiveOnlineState(serverState);
-    }
-  }, []);
+      setSelectedOrigin(null);
+      setLiveOnlineState(rolledState);
+      soundEngine.playDiceRoll();
+      triggerDiceAnim();
+      persistOnlineStateToFirestore(rolledState);
+    },
+    [triggerDiceAnim, persistOnlineStateToFirestore]
+  );
+
+  // Handle authoritative server sync on WebSocket join / reconnect / reject
+  const handleServerSocketSync = useCallback(
+    (serverState: MatchState, _seq: number, isReject: boolean) => {
+      setSyncingMove(false);
+      const local = liveOnlineStateRef.current;
+      const msSinceLocal = Date.now() - lastLocalActionAtRef.current;
+      const msSinceFirestore = Date.now() - lastRemoteFirestoreAtRef.current;
+
+      if (isReject) {
+        const sig = buildMatchStateSignature(serverState);
+        lastRemoteWsAtRef.current = Date.now();
+        lastAppliedSigRef.current = sig;
+        setSelectedOrigin(null);
+        setLiveOnlineState(serverState);
+        return;
+      }
+
+      // Never revert an active optimistic local roll/move or recent Firestore progress
+      if (local && (msSinceLocal < 2500 || msSinceFirestore < 5000)) {
+        return;
+      }
+
+      const localScore = local ? local.scoreWhite + local.scoreBlack : 0;
+      const serverScore = serverState.scoreWhite + serverState.scoreBlack;
+      const localIsAhead =
+        Boolean(local) &&
+        (local!.roundNumber > serverState.roundNumber ||
+          localScore > serverScore ||
+          (local!.phase === 'match_over' && serverState.phase !== 'match_over'));
+      if (localIsAhead) {
+        return;
+      }
+
+      const sig = buildMatchStateSignature(serverState);
+      if (
+        !local ||
+        serverState.roundNumber > local.roundNumber ||
+        serverScore > localScore ||
+        serverState.phase === 'match_over' ||
+        sig !== lastAppliedSigRef.current
+      ) {
+        lastRemoteWsAtRef.current = Date.now();
+        lastAppliedSigRef.current = sig;
+        setLiveOnlineState(serverState);
+      }
+    },
+    []
+  );
 
   // Live WebSocket chat relay (deduplicated with Firestore messages)
   const handleLiveSocketChat = useCallback((incoming: RoomChatMessage) => {
@@ -331,7 +407,13 @@ export const GameArena: React.FC<GameArenaProps> = ({
   }, []);
 
   // Connect WebSocket as soon as both players are seated and playing
-  const { connected: wsConnected, sendStateUpdate, sendLiveChat } = useRoomSocket({
+  const {
+    connected: wsConnected,
+    onlineUids,
+    sendRollRequest,
+    sendStateUpdate,
+    sendLiveChat,
+  } = useRoomSocket({
     enabled:
       mode === 'online' &&
       Boolean(onlineRoomCode) &&
@@ -342,13 +424,23 @@ export const GameArena: React.FC<GameArenaProps> = ({
     roomMeta: onlineRoom,
     currentState: liveOnlineState,
     onRemoteState: handleRemoteSocketState,
+    onServerRoll: handleServerRollAck,
     onServerSync: handleServerSocketSync,
     onLiveChat: handleLiveSocketChat,
   });
 
   useEffect(() => {
     wsConnectedRef.current = wsConnected;
+    if (!wsConnected) {
+      setSyncingMove(false);
+    }
   }, [wsConnected]);
+
+  useEffect(() => {
+    if (landscapeChatOpen) {
+      setLastSeenLandscapeChatCount(messages.length);
+    }
+  }, [landscapeChatOpen, messages.length]);
 
   // Subscribe to online room (Firestore metadata + multi-instance live fallback sync) & messages
   useEffect(() => {
@@ -439,6 +531,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           soundEngine.playCheckerMove();
         }
 
+        lastRemoteFirestoreAtRef.current = Date.now();
         lastAppliedSigRef.current = incomingSig;
         setSelectedOrigin(null);
         setLiveOnlineState(firestoreMatchState);
@@ -486,6 +579,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       !resolvedState ||
       !user ||
       !myOnlineColor ||
+      onlineRoom.lobbyState !== 'finished' ||
       resolvedState.phase !== 'match_over' ||
       resolvedState.matchWinner === 'none'
     ) {
@@ -494,14 +588,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
     if (recordedMatchRef.current === onlineRoom.roomCode) return;
     recordedMatchRef.current = onlineRoom.roomCode;
 
-    const iWon = resolvedState.matchWinner === myOnlineColor;
-    const bonusMult =
-      resolvedState.lastWinType === 'backgammon'
-        ? 3
-        : resolvedState.lastWinType === 'gammon'
-        ? 2
-        : 1;
-    recordMatchResultForMe(user.uid, iWon, bonusMult).catch(() => {});
+    recordMatchResultForMe(user.uid, onlineRoom.roomCode).catch(() => {});
   }, [mode, onlineRoom, liveOnlineState, user, myOnlineColor]);
 
   // Unified active match state (WebSocket live state overrides Firestore metadata cleanly)
@@ -612,7 +699,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
         setLiveOnlineState(next);
         sendStateUpdate(next, eventType);
         if (persistToFirestore) {
-          persistOnlineStateToFirestore(next);
+          persistOnlineStateToFirestore(next, eventType === 'next_round');
         }
       } else {
         setOfflineState(next);
@@ -621,9 +708,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
     [mode, sendStateUpdate, persistOnlineStateToFirestore]
   );
 
-  // Action: Roll Dice
+  // Action: Roll Dice (Server-authoritative when connected over WebSocket)
   const handleRollDice = useCallback(() => {
     if (!isMyTurn || activeState.phase !== 'rolling' || syncingMove) {
+      return;
+    }
+
+    if (mode === 'online' && wsConnected && sendRollRequest()) {
+      setSyncingMove(true);
       return;
     }
 
@@ -667,6 +759,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
     isMyTurn,
     activeState,
     syncingMove,
+    mode,
+    wsConnected,
+    sendRollRequest,
     whiteLabel,
     blackLabel,
     applyNewState,
@@ -888,9 +983,21 @@ export const GameArena: React.FC<GameArenaProps> = ({
     setOfflineState(createInitialMatchState(targetScore, useDoublingCube, 'white'));
   };
 
-  // Keyboard shortcuts: Space = Roll, Enter = Confirm Turn, Z = Undo
+  // Keyboard shortcuts: Space = Roll, Enter = Confirm Turn, Z = Undo, Escape = Close modal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (confirmResign) {
+        if (e.key === 'Escape') {
+          setConfirmResign(false);
+        }
+        return;
+      }
+      if (landscapeChatOpen) {
+        if (e.key === 'Escape') {
+          setLandscapeChatOpen(false);
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -922,6 +1029,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    confirmResign,
+    landscapeChatOpen,
     isMyTurn,
     activeState.phase,
     activeState.turnUndoStack,
@@ -1185,7 +1294,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           <div className="flex items-center justify-center gap-3 pt-2">
             <button
               type="button"
-              onClick={onExit}
+              onClick={handleExitArena}
               className="px-4 py-2.5 rounded-xl bg-[#2A1E17] text-[#D8CBB8] text-xs font-medium hover:bg-[#3A281E] transition-colors cursor-pointer"
             >
               بازگشت به لابی
@@ -1194,8 +1303,13 @@ export const GameArena: React.FC<GameArenaProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  await cancelWaitingRoom(onlineRoom.roomCode);
-                  onExit();
+                  setWaitingError(null);
+                  try {
+                    await cancelWaitingRoom(onlineRoom.roomCode);
+                    handleExitArena();
+                  } catch {
+                    setWaitingError('حذف اتاق انجام نشد؛ ممکن است حریف هم‌اکنون وارد میز شده باشد.');
+                  }
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#5E1B16]/70 text-[#FAF5EC] text-xs font-semibold hover:bg-[#7A241E] transition-colors cursor-pointer"
               >
@@ -1204,6 +1318,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
               </button>
             )}
           </div>
+          {waitingError && (
+            <p className="text-xs text-[#FCA5A5] pt-1">{waitingError}</p>
+          )}
         </div>
       </div>
     );
@@ -1213,6 +1330,28 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const whitePips = calculatePipCount(activeState, 'white');
   const blackPips = calculatePipCount(activeState, 'black');
   const flipped = mode === 'online' && myOnlineColor === 'black';
+  const opponentUid =
+    mode === 'online' && onlineRoom && myOnlineColor
+      ? myOnlineColor === 'white'
+        ? onlineRoom.blackUid
+        : onlineRoom.whiteUid
+      : '';
+  const opponentOnline =
+    mode === 'online' && Boolean(opponentUid) && onlineUids.includes(opponentUid);
+  const landscapeUnreadCount = Math.max(
+    0,
+    messages.length - lastSeenLandscapeChatCount
+  );
+  const roundWinTypeLabel =
+    activeState.lastWinType === 'backgammon'
+      ? 'بک‌گمون (×۳)'
+      : activeState.lastWinType === 'gammon'
+      ? 'مارس (×۲)'
+      : activeState.lastWinType === 'drop'
+      ? 'انصراف از دابل'
+      : activeState.lastWinType === 'resign'
+      ? 'واگذاری دست'
+      : 'برد عادی';
 
   const canRollNow = isMyTurn && activeState.phase === 'rolling' && !syncingMove;
   const canCommitNow =
@@ -1314,7 +1453,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           <div className="flex items-center justify-between gap-1 border-b border-[#C99A49]/15 pb-1 shrink-0">
             <button
               type="button"
-              onClick={onExit}
+              onClick={handleExitArena}
               className="inline-flex items-center gap-1 px-1.5 h-7 rounded-lg bg-[#2E2018] text-[10.5px] font-semibold text-[#E6C78A] cursor-pointer shrink-0"
               title="خروج از میز"
             >
@@ -1340,9 +1479,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
                   aria-label="گفتگوی اتاق"
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
-                  {messages.length > 0 && (
+                  {landscapeUnreadCount > 0 && (
                     <span className="absolute -top-1 -left-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#C99A49] text-[#18110C] text-[9px] font-bold flex items-center justify-center tabular-nums-fa">
-                      {toPersianDigits(Math.min(messages.length, 99))}
+                      {toPersianDigits(Math.min(landscapeUnreadCount, 99))}
                     </span>
                   )}
                 </button>
@@ -1388,18 +1527,33 @@ export const GameArena: React.FC<GameArenaProps> = ({
           {/* Compact Scorecards & Match Info */}
           <div className="space-y-1 shrink-0">
             <div className="flex items-center justify-between text-[9.5px] text-[#B8A894] px-0.5 tabular-nums-fa">
-              <span>
+              <span className="truncate">
+                {mode === 'online' && onlineRoom ? `${onlineRoom.roomCode} · ` : ''}
                 دست {toPersianDigits(activeState.roundNumber)} · تا{' '}
                 {toPersianDigits(activeState.targetScore)}
               </span>
               {activeState.useDoublingCube && (
-                <span className="text-[#E6C78A] font-bold">
+                <span className="text-[#E6C78A] font-bold shrink-0">
                   {activeState.isCrawfordGame
                     ? 'کرافورد'
                     : `داو ×${toPersianDigits(activeState.cubeValue)}`}
                 </span>
               )}
             </div>
+
+            {mode === 'online' && (
+              <div className="flex items-center justify-between text-[9px] px-1 text-[#B8A894]">
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      opponentOnline ? 'bg-[#34D399]' : 'bg-[#9E8E7A]'
+                    }`}
+                  />
+                  <span>{opponentOnline ? 'حریف آنلاین' : 'اتصال غیرمستقیم'}</span>
+                </span>
+                <span>{wsConnected ? 'زنده' : 'همگام‌سازی'}</span>
+              </div>
+            )}
 
             {/* White Score Row */}
             <div
@@ -1466,23 +1620,39 @@ export const GameArena: React.FC<GameArenaProps> = ({
             </div>
           </div>
 
-          {/* Bottom Thumb Action Buttons (Only contextual round/match-over actions) */}
+          {/* Live Action Note & Round Summary */}
           <div className="space-y-1 shrink-0">
+            {activeState.lastActionNote && (
+              <div className="rounded-lg bg-[#1A120D] border border-[#C99A49]/20 px-2 py-1 text-[9.5px] text-[#D8CBB8] leading-snug line-clamp-2">
+                {activeState.lastActionNote}
+              </div>
+            )}
+
             {activeState.phase === 'round_over' && (
-              <button
-                type="button"
-                onClick={handleNextRound}
-                disabled={syncingMove}
-                className="w-full min-h-[40px] px-3 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-xs cursor-pointer"
-              >
-                شروع دست بعدی
-              </button>
+              <div className="space-y-1">
+                {activeState.lastRoundWinner !== 'none' && (
+                  <div className="rounded-lg bg-[#2B1D14] border border-[#E6C78A]/40 px-2 py-1 text-[9.5px] text-[#FAF5EC] text-center tabular-nums-fa">
+                    <span className="font-bold text-[#E6C78A]">
+                      {activeState.lastRoundWinner === 'white' ? whiteLabel : blackLabel}
+                    </span>{' '}
+                    · {roundWinTypeLabel} (+{toPersianDigits(activeState.lastRoundPoints)})
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleNextRound}
+                  disabled={syncingMove}
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-xs cursor-pointer"
+                >
+                  شروع دست بعدی
+                </button>
+              </div>
             )}
 
             {activeState.phase === 'match_over' && (
               <button
                 type="button"
-                onClick={mode === 'online' ? onExit : handleRestartOffline}
+                onClick={mode === 'online' ? handleExitArena : handleRestartOffline}
                 className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-xs cursor-pointer"
               >
                 <Trophy className="w-3.5 h-3.5" />
@@ -1535,7 +1705,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={mode === 'online' ? onExit : handleRestartOffline}
+                  onClick={mode === 'online' ? handleExitArena : handleRestartOffline}
                   className="w-full py-2.5 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-xs cursor-pointer"
                 >
                   {mode === 'online' ? 'بازگشت به لابی' : 'مسابقه جدید'}
@@ -1600,7 +1770,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
-            onClick={onExit}
+            onClick={handleExitArena}
             className="inline-flex items-center gap-1 min-h-[38px] px-1.5 text-xs font-semibold text-[#E6C78A] hover:text-[#FAF5EC] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
             <ArrowRight className="w-4 h-4" />
@@ -1627,6 +1797,21 @@ export const GameArena: React.FC<GameArenaProps> = ({
               <>
                 <span aria-hidden="true">·</span>
                 <span className="text-[#E6C78A] font-semibold">کرافورد</span>
+              </>
+            )}
+            {mode === 'online' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-[10.5px]">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      opponentOnline ? 'bg-[#34D399]' : 'bg-[#9E8E7A]'
+                    }`}
+                  />
+                  <span className="hidden sm:inline">
+                    {opponentOnline ? 'حریف آنلاین' : 'حریف در انتظار/فایربیس'}
+                  </span>
+                </span>
               </>
             )}
           </div>
@@ -1791,32 +1976,68 @@ export const GameArena: React.FC<GameArenaProps> = ({
             onQuickMoveFromOrigin={handleQuickMoveFromOrigin}
           />
 
+          {/* Last Action Note Strip */}
+          {activeState.lastActionNote && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl bg-[#201611]/95 border border-[#C99A49]/25 px-3 py-2 text-xs text-[#E5DAC8] flex items-center justify-between gap-2"
+            >
+              <span className="leading-relaxed">{activeState.lastActionNote}</span>
+              {syncingMove && (
+                <span className="text-[11px] text-[#E6C78A] shrink-0">
+                  در حال ارسال...
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Contextual Bottom Actions (only visible when round/match-over is active) */}
           {(activeState.phase === 'round_over' ||
             activeState.phase === 'match_over') && (
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              {/* Round Over / Match Over Actions */}
-              {activeState.phase === 'round_over' && (
-                <button
-                  type="button"
-                  onClick={handleNextRound}
-                  disabled={syncingMove}
-                  className="flex-1 sm:flex-initial min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-sm hover:bg-[#D7B068] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <span>شروع دست بعدی</span>
-                </button>
-              )}
+            <div className="space-y-2.5 pt-1">
+              {activeState.phase === 'round_over' &&
+                activeState.lastRoundWinner !== 'none' && (
+                  <div className="bg-[#291C14] border border-[#E6C78A]/45 rounded-2xl px-4 py-3 text-center space-y-1 animate-subtle-pop">
+                    <div className="text-sm sm:text-base font-bold text-[#FAF5EC]">
+                      برنده دست {toPersianDigits(activeState.roundNumber)}:{' '}
+                      <span className="text-[#E6C78A]">
+                        {activeState.lastRoundWinner === 'white'
+                          ? whiteLabel
+                          : blackLabel}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[#D8CBB8] tabular-nums-fa">
+                      {roundWinTypeLabel} · +{toPersianDigits(activeState.lastRoundPoints)}{' '}
+                      امتیاز
+                    </div>
+                  </div>
+                )}
 
-              {activeState.phase === 'match_over' && (
-                <button
-                  type="button"
-                  onClick={mode === 'online' ? onExit : handleRestartOffline}
-                  className="flex-1 sm:flex-initial min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-sm hover:bg-[#D7B068] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Trophy className="w-4 h-4" />
-                  <span>{mode === 'online' ? 'بازگشت به لابی' : 'مسابقه جدید'}</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {/* Round Over / Match Over Actions */}
+                {activeState.phase === 'round_over' && (
+                  <button
+                    type="button"
+                    onClick={handleNextRound}
+                    disabled={syncingMove}
+                    className="flex-1 sm:flex-initial min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-sm hover:bg-[#D7B068] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>شروع دست بعدی</span>
+                  </button>
+                )}
+
+                {activeState.phase === 'match_over' && (
+                  <button
+                    type="button"
+                    onClick={mode === 'online' ? handleExitArena : handleRestartOffline}
+                    className="flex-1 sm:flex-initial min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-sm hover:bg-[#D7B068] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Trophy className="w-4 h-4" />
+                    <span>{mode === 'online' ? 'بازگشت به لابی' : 'مسابقه جدید'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
