@@ -318,15 +318,21 @@ export default function App() {
 
         const { authUrl } = createNativeAuthRequest(bridgeBaseUrl);
         setNativeAuthWaiting(true);
-        await Browser.open({
-          url: authUrl,
-          toolbarColor: '#18110C',
-          presentationStyle: 'fullscreen',
-        });
+        try {
+          await LocalAuthBridge.openSystemBrowser({ url: authUrl });
+        } catch {
+          await Browser.open({
+            url: authUrl,
+            toolbarColor: '#18110C',
+            presentationStyle: 'fullscreen',
+          });
+        }
       } catch (err) {
         if (!isNativeSignInCancelledError(err)) {
+          const detail =
+            err instanceof Error && err.message ? ` (${err.message.slice(0, 80)})` : '';
           setAuthError(
-            'ورود با حساب گوگل انجام نشد. لطفاً اتصال اینترنت و فعال بودن مرورگر Chrome روی گوشی را بررسی کرده و دوباره تلاش کنید.'
+            `ورود با حساب گوگل انجام نشد. لطفاً اتصال اینترنت و فعال بودن مرورگر Chrome روی گوشی را بررسی کنید.${detail}`
           );
         }
       } finally {

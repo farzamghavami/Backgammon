@@ -132,8 +132,15 @@ export const NativeAuthBridgeView: React.FC = () => {
         res.accessToken
       );
     } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
       const msg = err instanceof Error ? err.message : '';
+      const errTag = code || msg.slice(0, 80);
       if (
+        code.includes('popup-blocked') ||
+        code.includes('operation-not-supported-in-this-environment') ||
         msg.includes('popup-blocked') ||
         msg.includes('operation-not-supported-in-this-environment')
       ) {
@@ -142,15 +149,38 @@ export const NativeAuthBridgeView: React.FC = () => {
           return;
         } catch {
           setErrorMsg(
-            'مرورگر اجازه باز کردن پنجره ورود را نداد. لطفاً با مرورگر Chrome باز کنید و دوباره تلاش کنید.'
+            `مرورگر اجازه باز کردن پنجره ورود را نداد. لطفاً با مرورگر Chrome باز کنید و دوباره تلاش کنید.${errTag ? ` (${errTag})` : ''}`
           );
         }
-      } else if (!msg.includes('popup-closed-by-user')) {
+      } else if (code.includes('popup-closed-by-user') || msg.includes('popup-closed-by-user')) {
         setErrorMsg(
-          'ورود با حساب گوگل انجام نشد. لطفاً اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.'
+          'پنجره ورود گوگل بسته شد. اگر پنجره به‌صورت خودکار بسته شد، از دکمه «روش جایگزین ورود» پایین استفاده کنید.'
+        );
+      } else if (code.includes('network-request-failed') || msg.includes('network-request-failed')) {
+        setErrorMsg(
+          'اتصال به سرورهای گوگل/فایربیس برقرار نشد. لطفاً اینترنت یا فیلترشکن گوشی را بررسی کرده و دوباره تلاش کنید.'
+        );
+      } else {
+        setErrorMsg(
+          `ورود با حساب گوگل انجام نشد. لطفاً دوباره تلاش کنید.${errTag ? ` (${errTag})` : ''}`
         );
       }
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRedirectLogin = async () => {
+    if (!bridgeParams || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await startGoogleRedirectForBridge();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      setErrorMsg(
+        `ورود جایگزین با گوگل انجام نشد.${msg ? ` (${msg.slice(0, 80)})` : ''}`
+      );
       setBusy(false);
     }
   };
@@ -186,15 +216,25 @@ export const NativeAuthBridgeView: React.FC = () => {
         )}
 
         {bridgeParams && !deepLinkUrl && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handlePopupLogin}
-            className="w-full inline-flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-sm hover:bg-[#D7B068] disabled:opacity-55 transition-colors cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>{busy ? 'در حال احراز هویت...' : 'ادامه با حساب گوگل'}</span>
-          </button>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handlePopupLogin}
+              className="w-full inline-flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-sm hover:bg-[#D7B068] disabled:opacity-55 transition-colors cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>{busy ? 'در حال احراز هویت...' : 'ادامه با حساب گوگل'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleRedirectLogin}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#2E2018] border border-[#C99A49]/35 text-[#E6C78A] text-xs font-medium hover:bg-[#3B281E] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              روش جایگزین ورود (بدون پنجره پاپ‌آپ)
+            </button>
+          </div>
         )}
 
         {deepLinkUrl && loginCode && (

@@ -1,8 +1,10 @@
 package ir.takhtenard.app;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.net.Uri;
 import android.util.Log;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -28,12 +30,13 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /**
- * Ephemeral loopback-only (127.0.0.1) HTTP bridge for Firebase Google Sign-In on Android APKs
+ * Ephemeral loopback-only (127.0.0.1 & ::1) HTTP bridge for Firebase Google Sign-In on Android APKs
  * without requiring google-services.json, SHA-1 registration, or an external Published server URL.
  *
- * Firebase Auth authorizes `localhost` on every project by default, so opening
- * `http://localhost:<ephemeralPort>/?native_auth=1` in Chrome Custom Tabs allows seamless
- * Google Sign-In and returns AES-256-GCM encrypted credentials directly back into the APK.
+ * Firebase Auth authorizes `localhost` on every project by default. Opening
+ * `http://localhost:<ephemeralPort>/?native_auth=1` in the full Android system browser (Chrome)
+ * ensures `signInWithPopup` works reliably with `window.opener` intact, then delivers AES-256-GCM
+ * encrypted credentials directly back to the APK.
  */
 @CapacitorPlugin(name = "LocalAuthBridge")
 public class LocalAuthBridgePlugin extends Plugin {
@@ -43,10 +46,10 @@ public class LocalAuthBridgePlugin extends Plugin {
     private static final long IDLE_SHUTDOWN_MINUTES = 10;
 
     private final Object lock = new Object();
-    private ServerSocket serverSocket;
+    private ServerSocket ipv4Socket;
+    private ServerSocket ipv6Socket;
     private int boundPort = -1;
     private ExecutorService requestExecutor;
-    private Thread acceptThread;
     private ScheduledExecutorService idleScheduler;
     private ScheduledFuture<?> idleShutdownTask;
 
@@ -72,16 +75,36 @@ public class LocalAuthBridgePlugin extends Plugin {
     public void startServer(PluginCall call) {
         synchronized (lock) {
             try {
-                if (serverSocket == null || serverSocket.isClosed()) {
-                    InetAddress loopback = InetAddress.getByName("127.0.0.1");
-                    serverSocket = new ServerSocket(0, 32, loopback);
-                    boundPort = serverSocket.getLocalPort();
+                if (ipv4Socket == null || ipv4Socket.isClosed()) {
+                    InetAddress loopbackV4 = InetAddress.getByName("127.0.0.1");
+                    ipv4Socket = new ServerSocket(0, 32, loopbackV4);
+                    boundPort = ipv4Socket.getLocalPort();
                     requestExecutor = Executors.newCachedThreadPool();
 
-                    final ServerSocket activeSocket = serverSocket;
-                    acceptThread = new Thread(() -> acceptLoop(activeSocket), "LocalAuthBridge-Accept");
-                    acceptThread.setDaemon(true);
-                    acceptThread.start();
+                    final ServerSocket activeV4 = ipv4Socket;
+                    Thread v4Thread = new Thread(
+                        () -> acceptLoop(activeV4),
+                        "LocalAuthBridge-Accept-IPv4"
+                    );
+                    v4Thread.setDaemon(true);
+                    v4Thread.start();
+
+                    // Also bind IPv6 loopback (::1) on the same port because modern Android Chrome
+                    // often resolves `localhost` to `::1` before falling back to `127.0.0.1`.
+                    try {
+                        InetAddress loopbackV6 = InetAddress.getByName("::1");
+                        ipv6Socket = new ServerSocket(boundPort, 32, loopbackV6);
+                        final ServerSocket activeV6 = ipv6Socket;
+                        Thread v6Thread = new Thread(
+                            () -> acceptLoop(activeV6),
+                            "LocalAuthBridge-Accept-IPv6"
+                        );
+                        v6Thread.setDaemon(true);
+                        v6Thread.start();
+                    } catch (Exception v6Ex) {
+                        Log.d(TAG, "IPv6 loopback bind skipped: " + v6Ex.getMessage());
+                        ipv6Socket = null;
+                    }
                 }
 
                 scheduleIdleShutdownLocked();
@@ -95,6 +118,47 @@ public class LocalAuthBridgePlugin extends Plugin {
                 call.reject("Failed to start local auth bridge server: " + ex.getMessage());
             }
         }
+    }
+
+    @PluginMethod
+    public void openSystemBrowser(PluginCall call) {
+        String urlString = call.getString("url");
+        if (urlString == null || urlString.trim().isEmpty()) {
+            call.reject("URL is required");
+            return;
+        }
+
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity unavailable");
+            return;
+        }
+
+        Uri uri = Uri.parse(urlString);
+        activity.runOnUiThread(() -> {
+            try {
+                // Prefer full Chrome so `signInWithPopup` keeps `window.opener` intact
+                // (Chrome Custom Tabs frequently breaks multi-window OAuth popups on Android).
+                Intent chromeIntent = new Intent(Intent.ACTION_VIEW, uri);
+                chromeIntent.setPackage("com.android.chrome");
+                chromeIntent.addCategory(Intent.CATEGORY_BROWSABLE);
+                chromeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(chromeIntent);
+                call.resolve();
+            } catch (ActivityNotFoundException noChrome) {
+                try {
+                    Intent fallbackIntent = new Intent(Intent.ACTION_VIEW, uri);
+                    fallbackIntent.addCategory(Intent.CATEGORY_BROWSABLE);
+                    fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(fallbackIntent);
+                    call.resolve();
+                } catch (Exception ex) {
+                    call.reject("No browser available: " + ex.getMessage());
+                }
+            } catch (Exception ex) {
+                call.reject("Failed to open system browser: " + ex.getMessage());
+            }
+        });
     }
 
     @PluginMethod
@@ -129,12 +193,19 @@ public class LocalAuthBridgePlugin extends Plugin {
                 idleShutdownTask.cancel(false);
                 idleShutdownTask = null;
             }
-            if (serverSocket != null) {
+            if (ipv4Socket != null) {
                 try {
-                    serverSocket.close();
+                    ipv4Socket.close();
                 } catch (IOException ignored) {
                 }
-                serverSocket = null;
+                ipv4Socket = null;
+            }
+            if (ipv6Socket != null) {
+                try {
+                    ipv6Socket.close();
+                } catch (IOException ignored) {
+                }
+                ipv6Socket = null;
             }
             boundPort = -1;
             if (requestExecutor != null) {
@@ -145,7 +216,6 @@ public class LocalAuthBridgePlugin extends Plugin {
                 idleScheduler.shutdownNow();
                 idleScheduler = null;
             }
-            acceptThread = null;
         }
     }
 
@@ -173,7 +243,7 @@ public class LocalAuthBridgePlugin extends Plugin {
 
     private void handleClient(Socket client) {
         try {
-            client.setSoTimeout(10_000);
+            client.setSoTimeout(15_000);
             BufferedInputStream in = new BufferedInputStream(client.getInputStream());
             OutputStream out = client.getOutputStream();
 
@@ -228,6 +298,10 @@ public class LocalAuthBridgePlugin extends Plugin {
         } catch (Exception ex) {
             Log.d(TAG, "Local auth bridge client connection ended: " + ex.getMessage());
         } finally {
+            try {
+                client.shutdownOutput();
+            } catch (Exception ignored) {
+            }
             try {
                 client.close();
             } catch (IOException ignored) {

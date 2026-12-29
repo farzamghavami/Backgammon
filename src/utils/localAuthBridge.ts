@@ -3,6 +3,7 @@ import { PluginListenerHandle, registerPlugin } from '@capacitor/core';
 export interface LocalAuthBridgePlugin {
   hasNativeGoogleConfig(): Promise<{ configured: boolean }>;
   startServer(): Promise<{ url: string; port: number }>;
+  openSystemBrowser(options: { url: string }): Promise<void>;
   stopServer(): Promise<void>;
   addListener(
     eventName: 'authCodeReceived',
