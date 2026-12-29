@@ -38,9 +38,11 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { createInitialMatchState } from '../game/engine';
 import { MatchState, OnlineRoom, PlayerProfile, RoomChatMessage } from '../game/types';
+import { isNativeApp } from '../utils/platform';
 
 const app = initializeApp(firebaseConfig);
 
@@ -210,7 +212,66 @@ export async function signInWithGoogleTokens(
   return res.user;
 }
 
+export function isNativeSignInCancelledError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code === '12501' ||
+    code === '16' ||
+    msg.includes('cancel') ||
+    msg.includes('12501') ||
+    msg.includes('user_cancelled') ||
+    msg.includes('popup-closed-by-user') ||
+    msg.includes('getcredentialcancellationexception')
+  );
+}
+
+export function isNativeSignInConfigError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    msg.includes('developer_error') ||
+    msg.includes('statuscode=10') ||
+    msg.includes(': 10:') ||
+    msg.includes('10:') ||
+    msg.includes('default_web_client_id') ||
+    msg.includes('nocredentialexception') ||
+    msg.includes('getcredentialproviderconfigurationexception')
+  );
+}
+
+export async function signInWithGoogleNative(): Promise<User> {
+  let result;
+  try {
+    result = await FirebaseAuthentication.signInWithGoogle({
+      skipNativeAuth: true,
+      useCredentialManager: true,
+    });
+  } catch (err) {
+    if (isNativeSignInCancelledError(err)) {
+      throw err;
+    }
+    // Fallback to classic Google Play Services account chooser (covers older Android / devices without Credential Manager)
+    result = await FirebaseAuthentication.signInWithGoogle({
+      skipNativeAuth: true,
+      useCredentialManager: false,
+    });
+  }
+
+  const idToken = result.credential?.idToken || null;
+  const accessToken = result.credential?.accessToken || null;
+  if (!idToken && !accessToken) {
+    throw new Error('توکن احراز هویت گوگل دریافت نشد.');
+  }
+  return signInWithGoogleTokens(idToken, accessToken);
+}
+
 export async function signOutUser(): Promise<void> {
+  if (isNativeApp()) {
+    await FirebaseAuthentication.signOut().catch(() => {});
+  }
   await signOut(auth);
 }
 
@@ -485,6 +546,21 @@ export async function createOnlineRoom(
   }
 }
 
+function isPermissionDeniedError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'permission-denied' ||
+    code === 'PERMISSION_DENIED' ||
+    msg.includes('permission-denied') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('Missing or insufficient permissions')
+  );
+}
+
 export async function joinOnlineRoomByCode(
   user: User,
   rawCode: string
@@ -520,14 +596,13 @@ export async function joinOnlineRoomByCode(
         blackName: joinerName,
         lobbyState: 'playing',
         turn: openingTurn,
-        lastActionNote: `${joinerName} به میز پیوست! نوبت مهره ${starterLabel} است.`,
+        lastActionNote: `${joinerName} به میز پیوست! نوبت مهره ${starterLabel} است.`.slice(0, 140),
         updatedAt: serverTimestamp(),
       });
       return { status: 'joined' as const, roomCode };
     });
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('permission-denied') || msg.includes('PERMISSION_DENIED')) {
+    if (isPermissionDeniedError(error)) {
       return { status: 'full', roomCode };
     }
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -577,17 +652,20 @@ export async function pushOnlineRoomState(
     updatedAt: serverTimestamp(),
   };
 
+  const ref = doc(db, 'rooms', roomCode);
   try {
-    const ref = doc(db, 'rooms', roomCode);
     if (options?.isNextRound) {
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
         if (!snap.exists()) return;
         const cur = snap.data() as OnlineRoom;
+        const scoreAdvanced =
+          nextState.scoreWhite + nextState.scoreBlack >
+          cur.scoreWhite + cur.scoreBlack;
         if (
           cur.lobbyState === 'finished' ||
-          cur.phase !== 'round_over' ||
-          cur.roundNumber !== nextState.roundNumber - 1
+          cur.roundNumber !== nextState.roundNumber - 1 ||
+          (cur.phase !== 'round_over' && !scoreAdvanced)
         ) {
           return;
         }
@@ -597,6 +675,27 @@ export async function pushOnlineRoomState(
     }
     await updateDoc(ref, payload);
   } catch (error) {
+    // Handle benign concurrent races where Firestore already advanced past this stale write
+    // (e.g., match already finished or opponent already started the next round via WebSocket).
+    if (isPermissionDeniedError(error)) {
+      try {
+        const latestSnap = await getDoc(ref);
+        if (!latestSnap.exists()) {
+          return;
+        }
+        const cur = latestSnap.data() as OnlineRoom;
+        const superseded =
+          cur.lobbyState === 'finished' ||
+          cur.roundNumber > nextState.roundNumber ||
+          cur.scoreWhite > nextState.scoreWhite ||
+          cur.scoreBlack > nextState.scoreBlack;
+        if (superseded) {
+          return;
+        }
+      } catch {
+        // Fall through to structured Firestore error handler below
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

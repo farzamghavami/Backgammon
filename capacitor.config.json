@@ -5,6 +5,12 @@
   "server": {
     "androidScheme": "https"
   },
+  "plugins": {
+    "FirebaseAuthentication": {
+      "skipNativeAuth": true,
+      "providers": ["google.com"]
+    }
+  },
   "android": {
     "backgroundColor": "#18110C",
     "allowMixedContent": false

@@ -17,8 +17,11 @@ import {
 } from 'lucide-react';
 import {
   ensurePlayerProfile,
+  isNativeSignInCancelledError,
+  isNativeSignInConfigError,
   joinOnlineRoomByCode,
   signInWithGoogle,
+  signInWithGoogleNative,
   signInWithGoogleTokens,
   signOutUser,
   subscribeAuth,
@@ -44,7 +47,7 @@ import {
   extractRoomCodeFromUrl,
   hasPendingNativeAuth,
 } from './utils/nativeAuth';
-import { getConfiguredServerUrl, isNativeApp } from './utils/platform';
+import { getBakedServerUrl, isNativeApp } from './utils/platform';
 
 type ActiveView = 'home' | 'play' | 'lobby' | 'leaderboard';
 
@@ -240,29 +243,48 @@ export default function App() {
   }, [bridgeMode, authReady, user, pendingInviteCode]);
 
   const handleSignIn = async () => {
+    if (nativeAuthCompleting) return;
     setAuthError(null);
     if (isNativeApp()) {
-      const serverUrl = getConfiguredServerUrl();
-      if (!serverUrl) {
-        setView('lobby');
-        setAuthError(
-          'برای ورود با گوگل در نسخه اندروید، ابتدا آدرس وب‌سایت منتشرشده (Publish) برنامه را در کادر پایین وارد و ذخیره کنید.'
-        );
-        return;
-      }
-
+      setNativeAuthCompleting(true);
       try {
-        const { authUrl } = createNativeAuthRequest(serverUrl);
-        setNativeAuthWaiting(true);
-        await Browser.open({
-          url: authUrl,
-          toolbarColor: '#18110C',
-          presentationStyle: 'fullscreen',
-        });
-      } catch {
-        setAuthError(
-          'باز کردن مرورگر برای ورود با گوگل ناموفق بود. مطمئن شوید مرورگر Chrome روی گوشی فعال است.'
-        );
+        await signInWithGoogleNative();
+        setNativeAuthWaiting(false);
+        return;
+      } catch (err) {
+        if (isNativeSignInCancelledError(err)) {
+          return;
+        }
+
+        // If a developer explicitly baked VITE_SERVER_URL into the APK and native SHA-1 isn't configured yet,
+        // transparently fall back to the Chrome Custom Tabs auth bridge without asking the user for a URL.
+        const bakedServerUrl = getBakedServerUrl();
+        if (bakedServerUrl && isNativeSignInConfigError(err)) {
+          try {
+            const { authUrl } = createNativeAuthRequest(bakedServerUrl);
+            setNativeAuthWaiting(true);
+            await Browser.open({
+              url: authUrl,
+              toolbarColor: '#18110C',
+              presentationStyle: 'fullscreen',
+            });
+            return;
+          } catch {
+            // Fall through to friendly Persian error message below
+          }
+        }
+
+        if (isNativeSignInConfigError(err)) {
+          setAuthError(
+            'تنظیمات ورود بومی گوگل در این نسخه APK کامل نیست (فایل google-services.json و کلید SHA-1 باید در Firebase Console ثبت شده باشد).'
+          );
+        } else {
+          setAuthError(
+            'ورود با حساب گوگل انجام نشد. لطفاً اتصال اینترنت و به‌روز بودن Google Play Services را بررسی کرده و دوباره تلاش کنید.'
+          );
+        }
+      } finally {
+        setNativeAuthCompleting(false);
       }
       return;
     }
@@ -438,11 +460,12 @@ export default function App() {
             ) : (
               <button
                 type="button"
+                disabled={nativeAuthCompleting}
                 onClick={handleSignIn}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#C99A49] text-[#18110C] text-xs font-bold hover:bg-[#D7B068] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#C99A49] text-[#18110C] text-xs font-bold hover:bg-[#D7B068] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5 shrink-0" />
-                <span>ورود با گوگل</span>
+                <span>{nativeAuthCompleting ? 'در حال ورود...' : 'ورود با گوگل'}</span>
               </button>
             )}
           </div>

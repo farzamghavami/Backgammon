@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
-  Check,
   Globe,
   KeyRound,
-  Link2,
   Lock,
   LogIn,
   Plus,
@@ -22,12 +20,7 @@ import {
 } from '../firebase/firebase';
 import { toPersianDigits } from '../game/engine';
 import { OnlineRoom } from '../game/types';
-import {
-  getConfiguredServerUrl,
-  isNativeApp,
-  setCustomServerUrl,
-  verifyServerUrlReachable,
-} from '../utils/platform';
+import { isNativeApp } from '../utils/platform';
 
 interface OnlineLobbyViewProps {
   user: User | null;
@@ -53,15 +46,6 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
   onEnterRoom,
 }) => {
   const native = isNativeApp();
-  const [configuredServerUrl, setConfiguredServerUrl] = useState<string | null>(() =>
-    getConfiguredServerUrl()
-  );
-  const [editingServerUrl, setEditingServerUrl] = useState(false);
-  const [serverUrlInput, setServerUrlInput] = useState<string>(
-    () => getConfiguredServerUrl() || ''
-  );
-  const [checkingServer, setCheckingServer] = useState(false);
-  const [serverUrlFeedback, setServerUrlFeedback] = useState<string | null>(null);
   const [manualAuthCode, setManualAuthCode] = useState('');
   const [manualAuthError, setManualAuthError] = useState<string | null>(null);
 
@@ -111,37 +95,6 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
       unsubMine();
     };
   }, [authReady, user]);
-
-  const handleSaveServerUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (checkingServer) return;
-    setServerUrlFeedback(null);
-    setCheckingServer(true);
-    try {
-      const result = await verifyServerUrlReachable(serverUrlInput);
-      if (!result.normalizedUrl) {
-        setServerUrlFeedback(
-          'لطفاً یک آدرس معتبر HTTPS وارد کنید (مثلاً https://your-app.run.app).'
-        );
-        return;
-      }
-      if (!result.ok) {
-        setServerUrlFeedback(
-          'اتصال به این آدرس برقرار نشد یا آدرس عمومی (Publish) نیست. مطمئن شوید اپ را Publish کرده و آدرس عمومی آن را وارد کرده‌اید.'
-        );
-        return;
-      }
-      const saved = setCustomServerUrl(result.normalizedUrl);
-      if (saved) {
-        setConfiguredServerUrl(saved);
-        setServerUrlInput(saved);
-        setEditingServerUrl(false);
-        setServerUrlFeedback(null);
-      }
-    } finally {
-      setCheckingServer(false);
-    }
-  };
 
   const handleManualCodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -219,8 +172,6 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
   }
 
   if (!user) {
-    const needsServerUrl = native && (!configuredServerUrl || editingServerUrl);
-
     return (
       <div className="max-w-xl mx-auto py-10 px-4">
         <div className="bg-[#221812] border border-[#C99A49]/30 rounded-2xl p-6 sm:p-8 text-center space-y-6">
@@ -234,129 +185,52 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
             </p>
           </div>
 
-          {needsServerUrl ? (
-            <form
-              onSubmit={handleSaveServerUrl}
-              className="bg-[#18110C] border border-[#C99A49]/30 rounded-xl p-4 sm:p-5 text-right space-y-3"
+          <div className="space-y-4">
+            <button
+              type="button"
+              disabled={nativeAuthCompleting}
+              onClick={onSignIn}
+              className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-[#C99A49] text-[#18110C] font-semibold text-sm hover:bg-[#D7B068] disabled:opacity-55 transition-colors cursor-pointer"
             >
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#E6C78A]">
-                <Link2 className="w-4 h-4 shrink-0" />
-                <span>اتصال نسخه اندروید به سرور آنلاین</span>
-              </div>
-              <p className="text-xs text-[#C8B9A4] leading-relaxed">
-                آدرس عمومی نسخه منتشرشده (Publish) بازی را یک بار اینجا وارد کنید تا ورود با گوگل و بازی زنده آنلاین روی گوشی فعال شود:
-              </p>
-              <input
-                type="url"
-                dir="ltr"
-                value={serverUrlInput}
-                onChange={(e) => setServerUrlInput(e.target.value)}
-                placeholder="https://your-app.run.app"
-                className="w-full text-left font-mono text-xs sm:text-sm bg-[#221812] border border-[#C99A49]/35 rounded-xl px-3.5 py-2.5 text-[#FAF5EC] placeholder:text-[#786858] focus:outline-none focus:border-[#E6C78A]"
-              />
-              {serverUrlFeedback && (
-                <p className="text-xs text-[#FCA5A5] leading-relaxed">
-                  {serverUrlFeedback}
-                </p>
-              )}
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={checkingServer || !serverUrlInput.trim()}
-                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#C99A49] text-[#18110C] font-bold text-xs hover:bg-[#D7B068] disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>
-                    {checkingServer ? 'در حال بررسی سرور...' : 'بررسی و ذخیره آدرس سرور'}
-                  </span>
-                </button>
-                {configuredServerUrl && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingServerUrl(false);
-                      setServerUrlFeedback(null);
-                    }}
-                    className="py-2.5 px-3.5 rounded-xl bg-[#2A1E17] text-[#D8CBB8] text-xs font-medium hover:bg-[#3B281E] transition-colors cursor-pointer"
-                  >
-                    انصراف
-                  </button>
-                )}
-              </div>
-            </form>
-          ) : (
-            <div className="space-y-4">
-              <button
-                type="button"
-                disabled={nativeAuthCompleting}
-                onClick={onSignIn}
-                className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-[#C99A49] text-[#18110C] font-semibold text-sm hover:bg-[#D7B068] disabled:opacity-55 transition-colors cursor-pointer"
+              <LogIn className="w-4 h-4" />
+              <span>
+                {nativeAuthCompleting
+                  ? 'در حال ورود با گوگل...'
+                  : 'ورود با حساب گوگل'}
+              </span>
+            </button>
+
+            {native && nativeAuthWaiting && onCompleteNativeCode && (
+              <form
+                onSubmit={handleManualCodeSubmit}
+                className="bg-[#18110C] border border-[#C99A49]/30 rounded-xl p-4 text-right space-y-2.5"
               >
-                <LogIn className="w-4 h-4" />
-                <span>
-                  {nativeAuthCompleting
-                    ? 'در حال تکمیل ورود...'
-                    : 'ورود با حساب گوگل'}
-                </span>
-              </button>
-
-              {native && (
-                <p className="text-[11px] text-[#B8A894] leading-relaxed">
-                  صفحه امن ورود گوگل در مرورگر Chrome باز می‌شود و پس از انتخاب حساب، به‌صورت خودکار به اپلیکیشن برمی‌گردید.
-                </p>
-              )}
-
-              {native && nativeAuthWaiting && onCompleteNativeCode && (
-                <form
-                  onSubmit={handleManualCodeSubmit}
-                  className="bg-[#18110C] border border-[#C99A49]/30 rounded-xl p-4 text-right space-y-2.5"
-                >
-                  <label className="block text-xs font-medium text-[#E6C78A]">
-                    اگر پس از ورود به‌صورت خودکار به برنامه برنگشتید، کد ورود را اینجا بچسبانید:
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={manualAuthCode}
-                      onChange={(e) => setManualAuthCode(e.target.value)}
-                      placeholder="v1...."
-                      className="flex-1 min-w-0 font-mono text-xs bg-[#221812] border border-[#C99A49]/35 rounded-xl px-3 py-2 text-[#FAF5EC] placeholder:text-[#786858] focus:outline-none focus:border-[#E6C78A]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={nativeAuthCompleting || !manualAuthCode.trim()}
-                      className="px-4 py-2 rounded-xl bg-[#3B281E] border border-[#C99A49]/40 text-[#E6C78A] text-xs font-semibold hover:bg-[#4B3427] disabled:opacity-45 transition-colors cursor-pointer shrink-0"
-                    >
-                      تأیید
-                    </button>
-                  </div>
-                  {manualAuthError && (
-                    <p className="text-xs text-[#FCA5A5]">{manualAuthError}</p>
-                  )}
-                </form>
-              )}
-
-              {native && configuredServerUrl && (
-                <div className="pt-2 border-t border-[#C99A49]/15 flex items-center justify-center gap-2 text-[11px] text-[#A89882]">
-                  <span dir="ltr" className="truncate max-w-[220px] font-mono">
-                    {configuredServerUrl.replace(/^https?:\/\//, '')}
-                  </span>
-                  <span aria-hidden="true">·</span>
+                <label className="block text-xs font-medium text-[#E6C78A]">
+                  اگر پس از ورود به‌صورت خودکار به برنامه برنگشتید، کد ورود را اینجا بچسبانید:
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={manualAuthCode}
+                    onChange={(e) => setManualAuthCode(e.target.value)}
+                    placeholder="v1...."
+                    className="flex-1 min-w-0 font-mono text-xs bg-[#221812] border border-[#C99A49]/35 rounded-xl px-3 py-2 text-[#FAF5EC] placeholder:text-[#786858] focus:outline-none focus:border-[#E6C78A]"
+                  />
                   <button
-                    type="button"
-                    onClick={() => {
-                      setServerUrlInput(configuredServerUrl);
-                      setEditingServerUrl(true);
-                    }}
-                    className="text-[#E6C78A] underline cursor-pointer"
+                    type="submit"
+                    disabled={nativeAuthCompleting || !manualAuthCode.trim()}
+                    className="px-4 py-2 rounded-xl bg-[#3B281E] border border-[#C99A49]/40 text-[#E6C78A] text-xs font-semibold hover:bg-[#4B3427] disabled:opacity-45 transition-colors cursor-pointer shrink-0"
                   >
-                    تغییر سرور
+                    تأیید
                   </button>
                 </div>
-              )}
-            </div>
-          )}
+                {manualAuthError && (
+                  <p className="text-xs text-[#FCA5A5]">{manualAuthError}</p>
+                )}
+              </form>
+            )}
+          </div>
         </div>
       </div>
     );

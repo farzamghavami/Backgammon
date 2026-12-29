@@ -317,7 +317,10 @@ service cloud.firestore {
             && (
               incoming().roundNumber == existing().roundNumber
               || (
-                existing().phase == 'round_over'
+                (
+                  existing().phase == 'round_over'
+                  || (incoming().scoreWhite + incoming().scoreBlack) > (existing().scoreWhite + existing().scoreBlack)
+                )
                 && incoming().roundNumber == existing().roundNumber + 1
               )
             )

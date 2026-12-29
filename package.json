@@ -15,6 +15,7 @@
     "cap:open": "cap open android"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "7",
     "@capacitor/android": "7",
     "@capacitor/app": "7",
     "@capacitor/browser": "7",

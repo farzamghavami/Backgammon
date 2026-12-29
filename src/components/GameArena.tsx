@@ -154,10 +154,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const lastRemoteWsAtRef = useRef<number>(0);
   const lastRemoteFirestoreAtRef = useRef<number>(0);
   const wsConnectedRef = useRef<boolean>(false);
-  const pendingFirestoreStateRef = useRef<{
-    state: MatchState;
-    isNextRound: boolean;
-  } | null>(null);
+  const pendingFirestoreQueueRef = useRef<
+    { state: MatchState; isNextRound: boolean }[]
+  >([]);
   const flushingFirestoreRef = useRef<boolean>(false);
   const roomFinishedPersistedRef = useRef<boolean>(false);
 
@@ -237,28 +236,51 @@ export const GameArena: React.FC<GameArenaProps> = ({
     }, 350);
   }, [mode, aiDifficulty, offlineState, flushOfflineSave]);
 
-  // Coalesced background Firestore persistence (guarantees in-order writes without blocking taps)
+  // Coalesced background Firestore persistence (preserves round/match milestones in order without dropping transitions)
   const persistOnlineStateToFirestore = useCallback(
     (nextState: MatchState, isNextRound: boolean = false) => {
       if (mode !== 'online' || !onlineRoomCode) return;
       if (roomFinishedPersistedRef.current) return;
-      pendingFirestoreStateRef.current = { state: nextState, isNextRound };
+
+      const queue = pendingFirestoreQueueRef.current;
+      const isMilestone =
+        isNextRound ||
+        nextState.phase === 'round_over' ||
+        nextState.phase === 'match_over';
+
+      if (queue.length > 0 && !isMilestone) {
+        const last = queue[queue.length - 1];
+        const lastIsMilestone =
+          last.isNextRound ||
+          last.state.phase === 'round_over' ||
+          last.state.phase === 'match_over';
+        if (!lastIsMilestone && last.state.roundNumber === nextState.roundNumber) {
+          queue[queue.length - 1] = { state: nextState, isNextRound: false };
+        } else {
+          queue.push({ state: nextState, isNextRound: false });
+        }
+      } else {
+        queue.push({ state: nextState, isNextRound });
+      }
 
       if (flushingFirestoreRef.current) return;
       flushingFirestoreRef.current = true;
 
       void (async () => {
         try {
-          while (pendingFirestoreStateRef.current) {
-            const toPersist = pendingFirestoreStateRef.current;
-            pendingFirestoreStateRef.current = null;
-            if (roomFinishedPersistedRef.current) break;
+          while (pendingFirestoreQueueRef.current.length > 0) {
+            const toPersist = pendingFirestoreQueueRef.current.shift()!;
+            if (roomFinishedPersistedRef.current) {
+              pendingFirestoreQueueRef.current = [];
+              break;
+            }
             try {
               await pushOnlineRoomState(onlineRoomCode, toPersist.state, {
                 isNextRound: toPersist.isNextRound,
               });
               if (toPersist.state.phase === 'match_over') {
                 roomFinishedPersistedRef.current = true;
+                pendingFirestoreQueueRef.current = [];
               }
             } catch {
               // Ignore transient network errors; live WebSocket keeps opponent synced
@@ -499,7 +521,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
         const msSinceLocalAction = now - lastLocalActionAtRef.current;
         const msSinceRemoteWs = now - lastRemoteWsAtRef.current;
         const localWriteInFlight =
-          flushingFirestoreRef.current || pendingFirestoreStateRef.current !== null;
+          flushingFirestoreRef.current || pendingFirestoreQueueRef.current.length > 0;
 
         // Guard 1: Never let a lagging echo of our OWN in-flight write roll back our current clicks
         const myRole: PlayerColor | null =
