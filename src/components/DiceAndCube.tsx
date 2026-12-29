@@ -7,7 +7,7 @@ interface DieFaceProps {
   rolling?: boolean;
   staggerMs?: number;
   ownerColor: 'white' | 'black';
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
 }
 
 const PIP_MAP: Record<number, number[]> = {
@@ -29,14 +29,24 @@ export const DieFace: React.FC<DieFaceProps> = React.memo(({
 }) => {
   const pips = PIP_MAP[value] || [];
   const isWhite = ownerColor === 'white';
-  const dimClass = size === 'sm' ? 'w-9 h-9 p-1.5 rounded-lg' : 'w-12 h-12 p-2 rounded-xl';
-  const pipSize = size === 'sm' ? 'w-1.5 h-1.5' : 'w-2 h-2';
+  const dimClass =
+    size === 'xs'
+      ? 'w-7 h-7 sm:w-8 sm:h-8 p-1 sm:p-1.5 rounded-md sm:rounded-lg'
+      : size === 'sm'
+      ? 'w-8 h-8 sm:w-9 sm:h-9 p-1.5 rounded-lg'
+      : 'w-12 h-12 p-2 rounded-xl';
+  const pipSize =
+    size === 'xs'
+      ? 'w-1 h-1 sm:w-1.5 sm:h-1.5'
+      : size === 'sm'
+      ? 'w-1.5 h-1.5'
+      : 'w-2 h-2';
 
   return (
     <div
       aria-label={`تاس ${toPersianDigits(value)}`}
       style={rolling && staggerMs > 0 ? { animationDelay: `${staggerMs}ms` } : undefined}
-      className={`${dimClass} relative grid grid-cols-3 grid-rows-3 place-items-center select-none transition-[transform,opacity] duration-150 ease-out ${
+      className={`${dimClass} shrink-0 relative grid grid-cols-3 grid-rows-3 place-items-center select-none transition-[transform,opacity] duration-150 ease-out ${
         rolling ? 'animate-dice-tumble' : ''
       } ${
         used

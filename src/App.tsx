@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { User } from 'firebase/auth';
 import {
   BookOpen,
@@ -17,6 +19,7 @@ import {
   ensurePlayerProfile,
   joinOnlineRoomByCode,
   signInWithGoogle,
+  signInWithGoogleTokens,
   signOutUser,
   subscribeAuth,
 } from './firebase/firebase';
@@ -28,12 +31,20 @@ import {
   OfflineSavedSession,
 } from './components/GameArena';
 import { LeaderboardView } from './components/LeaderboardView';
+import { NativeAuthBridgeView } from './components/NativeAuthBridgeView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnlineLobbyView } from './components/OnlineLobbyView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RulesModal } from './components/RulesModal';
 import { useMobileLandscape } from './hooks/useMobileLandscape';
-import { isNativeApp } from './utils/platform';
+import {
+  createNativeAuthRequest,
+  decryptNativeAuthPayload,
+  extractNativeAuthCode,
+  extractRoomCodeFromUrl,
+  hasPendingNativeAuth,
+} from './utils/nativeAuth';
+import { getConfiguredServerUrl, isNativeApp } from './utils/platform';
 
 type ActiveView = 'home' | 'play' | 'lobby' | 'leaderboard';
 
@@ -41,7 +52,17 @@ const HERO_BOARD_IMAGE = '/src/assets/images/khatam_hero_board_1797319307489.jpg
 const WALNUT_BACKDROP = '/src/assets/images/khatam_walnut_backdrop_1797319305663.jpg';
 const DICE_LOGO_IMAGE = '/src/assets/images/nard_dice_logo_1797330546449.jpg';
 
+function isNativeAuthBridgePage(): boolean {
+  if (typeof window === 'undefined' || isNativeApp()) return false;
+  try {
+    return new URLSearchParams(window.location.search).get('native_auth') === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
+  const [bridgeMode] = useState<boolean>(() => isNativeAuthBridgePage());
   const [view, setView] = useState<ActiveView>('home');
   const [rulesOpen, setRulesOpen] = useState(false);
 
@@ -49,6 +70,10 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [nativeAuthWaiting, setNativeAuthWaiting] = useState<boolean>(() =>
+    isNativeApp() ? hasPendingNativeAuth() : false
+  );
+  const [nativeAuthCompleting, setNativeAuthCompleting] = useState(false);
 
   // Quick match configuration state
   const [selectedMode, setSelectedMode] = useState<'ai' | 'local'>('ai');
@@ -88,7 +113,28 @@ export default function App() {
     }
   };
 
+  const completeNativeAuthInput = useCallback(async (rawInput: string) => {
+    setNativeAuthCompleting(true);
+    setAuthError(null);
+    try {
+      const tokens = await decryptNativeAuthPayload(rawInput);
+      await signInWithGoogleTokens(tokens.idToken, tokens.accessToken);
+      setNativeAuthWaiting(false);
+      setView((cur) => (cur === 'home' ? 'lobby' : cur));
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'تکمیل ورود با حساب گوگل ناموفق بود. لطفاً دوباره تلاش کنید.';
+      setAuthError(msg);
+      throw err;
+    } finally {
+      setNativeAuthCompleting(false);
+    }
+  }, []);
+
   useEffect(() => {
+    if (bridgeMode) return;
     refreshSavedOffline();
 
     // Check URL invite parameter (?room=CODE)
@@ -106,6 +152,7 @@ export default function App() {
       setUser(u);
       setAuthReady(true);
       if (u) {
+        setNativeAuthWaiting(false);
         try {
           await ensurePlayerProfile(u);
         } catch {
@@ -114,11 +161,51 @@ export default function App() {
       }
     });
     return unsub;
-  }, []);
+  }, [bridgeMode]);
+
+  // Listen for Android APK deep links (ir.takhtenard.app://auth#code=... & room invites)
+  useEffect(() => {
+    if (bridgeMode || !isNativeApp()) return;
+    let disposed = false;
+
+    const handleDeepLinkUrl = async (url: string) => {
+      if (disposed || !url) return;
+
+      const authCode = extractNativeAuthCode(url);
+      if (authCode) {
+        await Browser.close().catch(() => {});
+        await completeNativeAuthInput(authCode).catch(() => {});
+        return;
+      }
+
+      const roomCode = extractRoomCodeFromUrl(url);
+      if (roomCode) {
+        setPendingInviteCode(roomCode);
+        setView('lobby');
+      }
+    };
+
+    const listenerPromise = CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+      void handleDeepLinkUrl(url);
+    });
+
+    void CapacitorApp.getLaunchUrl()
+      .then((launch) => {
+        if (launch?.url) {
+          void handleDeepLinkUrl(launch.url);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      void listenerPromise.then((handle) => handle.remove()).catch(() => {});
+    };
+  }, [bridgeMode, completeNativeAuthInput]);
 
   // Auto-join invite code once user signs in if `?room=CODE` was present
   useEffect(() => {
-    if (!authReady || !user || !pendingInviteCode) return;
+    if (bridgeMode || !authReady || !user || !pendingInviteCode) return;
     let cancelled = false;
     (async () => {
       try {
@@ -150,16 +237,36 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, pendingInviteCode]);
+  }, [bridgeMode, authReady, user, pendingInviteCode]);
 
   const handleSignIn = async () => {
     setAuthError(null);
     if (isNativeApp()) {
-      setAuthError(
-        'ورود با گوگل در نسخه وب/PWA مرورگر پشتیبانی می‌شود؛ در اپ اندروید بخش آفلاین و دونفره بدون نیاز به ورود فعال است.'
-      );
+      const serverUrl = getConfiguredServerUrl();
+      if (!serverUrl) {
+        setView('lobby');
+        setAuthError(
+          'برای ورود با گوگل در نسخه اندروید، ابتدا آدرس وب‌سایت منتشرشده (Publish) برنامه را در کادر پایین وارد و ذخیره کنید.'
+        );
+        return;
+      }
+
+      try {
+        const { authUrl } = createNativeAuthRequest(serverUrl);
+        setNativeAuthWaiting(true);
+        await Browser.open({
+          url: authUrl,
+          toolbarColor: '#18110C',
+          presentationStyle: 'fullscreen',
+        });
+      } catch {
+        setAuthError(
+          'باز کردن مرورگر برای ورود با گوگل ناموفق بود. مطمئن شوید مرورگر Chrome روی گوشی فعال است.'
+        );
+      }
       return;
     }
+
     try {
       await signInWithGoogle();
     } catch (err) {
@@ -169,6 +276,10 @@ export default function App() {
       }
     }
   };
+
+  if (bridgeMode) {
+    return <NativeAuthBridgeView />;
+  }
 
   const handleSignOut = async () => {
     try {
@@ -605,7 +716,10 @@ export default function App() {
             authReady={authReady}
             initialJoinCode={pendingInviteCode}
             initialFeedback={inviteError}
+            nativeAuthWaiting={nativeAuthWaiting}
+            nativeAuthCompleting={nativeAuthCompleting}
             onSignIn={handleSignIn}
+            onCompleteNativeCode={completeNativeAuthInput}
             onEnterRoom={enterOnlineRoom}
           />
         )}

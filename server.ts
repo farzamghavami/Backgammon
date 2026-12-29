@@ -107,6 +107,7 @@ interface LiveRoom {
   state: SyncedGameState;
   turnHistory: TurnSnapshot[];
   updatedAt: number;
+  lastFirestoreUpdatedAtMs: number;
   clients: Set<ClientSession>;
 }
 
@@ -528,7 +529,7 @@ async function fetchFirestoreRoom(
 
 function isFirestoreSnapshotAhead(
   cur: SyncedGameState,
-  curUpdatedAt: number,
+  lastFirestoreUpdatedAtMs: number,
   fsData: FirestoreRoomSnapshot
 ): boolean {
   const next = fsData.state;
@@ -543,11 +544,12 @@ function isFirestoreSnapshotAhead(
   if (
     next.roundNumber === cur.roundNumber &&
     next.scoreWhite + next.scoreBlack === cur.scoreWhite + cur.scoreBlack &&
-    fsData.updatedAtMs > curUpdatedAt + 150 &&
+    fsData.updatedAtMs > lastFirestoreUpdatedAtMs &&
     (next.turn !== cur.turn ||
       next.phase !== cur.phase ||
       next.cubeValue > cur.cubeValue ||
-      next.remainingDice.length !== cur.remainingDice.length)
+      next.remainingDice.length !== cur.remainingDice.length ||
+      next.points.some((v, idx) => v !== cur.points[idx]))
   ) {
     return true;
   }
@@ -562,11 +564,12 @@ async function syncRoomFromFirestore(room: LiveRoom, idToken: string): Promise<b
     room.blackUid = data.blackUid;
     room.blackName = data.blackName;
   }
-  if (isFirestoreSnapshotAhead(room.state, room.updatedAt, data)) {
+  if (isFirestoreSnapshotAhead(room.state, room.lastFirestoreUpdatedAtMs, data)) {
     room.state = data.state;
     room.turnHistory = [];
     room.seq += 1;
     room.updatedAt = Math.max(Date.now(), data.updatedAtMs);
+    room.lastFirestoreUpdatedAtMs = Math.max(room.lastFirestoreUpdatedAtMs, data.updatedAtMs);
     return true;
   }
   return false;
@@ -631,6 +634,35 @@ async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
+
+  // Allow CORS on /api/* for Capacitor native apps (https://localhost, capacitor://localhost)
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      try {
+        const parsed = new URL(origin);
+        const isAllowedApiOrigin =
+          parsed.hostname === 'localhost' ||
+          parsed.hostname === '127.0.0.1' ||
+          parsed.hostname.endsWith('.run.app') ||
+          parsed.hostname.endsWith('.web.app') ||
+          parsed.hostname.endsWith('.firebaseapp.com');
+        if (isAllowedApiOrigin) {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Vary', 'Origin');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        }
+      } catch {
+        // Ignore malformed Origin header
+      }
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, activeRooms: liveRooms.size });
@@ -826,6 +858,7 @@ async function startServer(): Promise<void> {
               state: fsData.state,
               turnHistory: [],
               updatedAt: Math.max(Date.now(), fsData.updatedAtMs),
+              lastFirestoreUpdatedAtMs: fsData.updatedAtMs,
               clients: new Set(),
             };
             liveRooms.set(roomCode, room);
@@ -843,11 +876,15 @@ async function startServer(): Promise<void> {
               sendJson(ws, { type: 'error', code: 'room_full' });
               return;
             }
-            if (isFirestoreSnapshotAhead(room.state, room.updatedAt, fsData)) {
+            if (isFirestoreSnapshotAhead(room.state, room.lastFirestoreUpdatedAtMs, fsData)) {
               room.state = fsData.state;
               room.turnHistory = [];
               room.seq += 1;
               room.updatedAt = Math.max(Date.now(), fsData.updatedAtMs);
+              room.lastFirestoreUpdatedAtMs = Math.max(
+                room.lastFirestoreUpdatedAtMs,
+                fsData.updatedAtMs
+              );
             }
           }
         } else {

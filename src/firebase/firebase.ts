@@ -6,11 +6,14 @@ import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
   getAuth,
+  getRedirectResult,
   inMemoryPersistence,
   indexedDBLocalPersistence,
   initializeAuth,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import {
@@ -21,6 +24,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getFirestore,
   initializeFirestore,
@@ -70,6 +74,18 @@ function createResilientAuth(): Auth {
 export const db = createResilientFirestore();
 export const auth = createResilientAuth();
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+void testConnection();
 
 export enum OperationType {
   CREATE = 'create',
@@ -146,6 +162,51 @@ export function subscribeAuth(cb: (user: User | null) => void): Unsubscribe {
 
 export async function signInWithGoogle(): Promise<User> {
   const res = await signInWithPopup(auth, googleProvider);
+  return res.user;
+}
+
+export async function signInWithGoogleForBridge(): Promise<{
+  user: User;
+  idToken: string | null;
+  accessToken: string | null;
+}> {
+  const res = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(res);
+  return {
+    user: res.user,
+    idToken: credential?.idToken || null,
+    accessToken: credential?.accessToken || null,
+  };
+}
+
+export async function startGoogleRedirectForBridge(): Promise<void> {
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function completeGoogleRedirectForBridge(): Promise<{
+  user: User;
+  idToken: string | null;
+  accessToken: string | null;
+} | null> {
+  const res = await getRedirectResult(auth);
+  if (!res) return null;
+  const credential = GoogleAuthProvider.credentialFromResult(res);
+  return {
+    user: res.user,
+    idToken: credential?.idToken || null,
+    accessToken: credential?.accessToken || null,
+  };
+}
+
+export async function signInWithGoogleTokens(
+  idToken: string | null,
+  accessToken: string | null
+): Promise<User> {
+  if (!idToken && !accessToken) {
+    throw new Error('توکن احراز هویت گوگل خالی است.');
+  }
+  const credential = GoogleAuthProvider.credential(idToken || null, accessToken || null);
+  const res = await signInWithCredential(auth, credential);
   return res.user;
 }
 

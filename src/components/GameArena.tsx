@@ -144,6 +144,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const aiTimersRef = useRef<number[]>([]);
   const diceAnimTimerRef = useRef<number | null>(null);
   const offlineSaveTimerRef = useRef<number | null>(null);
+  const rollTimeoutRef = useRef<number | null>(null);
   const offlineStateRef = useRef<MatchState>(offlineState);
   const prevOnlineMsgCountRef = useRef<number>(0);
   const lastAppliedSigRef = useRef<string>('');
@@ -211,6 +212,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
       clearAITimers();
       if (diceAnimTimerRef.current !== null) {
         window.clearTimeout(diceAnimTimerRef.current);
+      }
+      if (rollTimeoutRef.current !== null) {
+        window.clearTimeout(rollTimeoutRef.current);
       }
       flushOfflineSave();
     };
@@ -321,6 +325,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
   // Handle server-authoritative dice roll acknowledgment for active player
   const handleServerRollAck = useCallback(
     (rolledState: MatchState) => {
+      if (rollTimeoutRef.current !== null) {
+        window.clearTimeout(rollTimeoutRef.current);
+        rollTimeoutRef.current = null;
+      }
       setSyncingMove(false);
       const sig = buildMatchStateSignature(rolledState);
       lastLocalActionAtRef.current = Date.now();
@@ -338,6 +346,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
   // Handle authoritative server sync on WebSocket join / reconnect / reject
   const handleServerSocketSync = useCallback(
     (serverState: MatchState, _seq: number, isReject: boolean) => {
+      if (rollTimeoutRef.current !== null) {
+        window.clearTimeout(rollTimeoutRef.current);
+        rollTimeoutRef.current = null;
+      }
       setSyncingMove(false);
       const local = liveOnlineStateRef.current;
       const msSinceLocal = Date.now() - lastLocalActionAtRef.current;
@@ -708,7 +720,49 @@ export const GameArena: React.FC<GameArenaProps> = ({
     [mode, sendStateUpdate, persistOnlineStateToFirestore]
   );
 
-  // Action: Roll Dice (Server-authoritative when connected over WebSocket)
+  // Action: Roll Dice (Server-authoritative when connected over WebSocket, with mobile fallback)
+  const executeLocalRoll = useCallback(
+    (baseState: MatchState) => {
+      const rolled = rollDicePair();
+      const expanded = expandDice(rolled);
+      soundEngine.playDiceRoll();
+      triggerDiceAnim();
+
+      const legalCheck = getLegalMoveOptions(baseState, baseState.turn, expanded);
+      const curName = baseState.turn === 'white' ? whiteLabel : blackLabel;
+
+      if (!legalCheck.hasAnyLegalMove) {
+        const blockedNote = `${curName} تاس ${toPersianDigits(rolled[0])} و ${toPersianDigits(rolled[1])} آورد اما حرکت مجازی ندارد؛ نوبت به حریف می‌رسد.`;
+        const nextTurn = opponentOf(baseState.turn);
+        const passedState: MatchState = {
+          ...baseState,
+          turn: nextTurn,
+          phase: 'rolling',
+          dice: rolled,
+          remainingDice: [],
+          turnUndoStack: [],
+          lastMoveHighlight: null,
+          lastActionNote: blockedNote,
+        };
+        applyNewState(passedState, 'roll', true);
+        return;
+      }
+
+      const movingState: MatchState = {
+        ...baseState,
+        phase: 'moving',
+        dice: rolled,
+        remainingDice: expanded,
+        turnUndoStack: [],
+        lastMoveHighlight: null,
+        lastActionNote: `${curName} تاس ${toPersianDigits(rolled[0])} و ${toPersianDigits(rolled[1])} آورد.`,
+      };
+
+      applyNewState(movingState, 'roll', true);
+    },
+    [whiteLabel, blackLabel, applyNewState, triggerDiceAnim]
+  );
+
   const handleRollDice = useCallback(() => {
     if (!isMyTurn || activeState.phase !== 'rolling' || syncingMove) {
       return;
@@ -716,45 +770,22 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
     if (mode === 'online' && wsConnected && sendRollRequest()) {
       setSyncingMove(true);
+      const snapshotBeforeRoll = activeState;
+      if (rollTimeoutRef.current !== null) {
+        window.clearTimeout(rollTimeoutRef.current);
+      }
+      rollTimeoutRef.current = window.setTimeout(() => {
+        rollTimeoutRef.current = null;
+        setSyncingMove(false);
+        const latest = liveOnlineStateRef.current || snapshotBeforeRoll;
+        if (latest.phase === 'rolling' && latest.turn === snapshotBeforeRoll.turn) {
+          executeLocalRoll(latest);
+        }
+      }, 3500);
       return;
     }
 
-    const rolled = rollDicePair();
-    const expanded = expandDice(rolled);
-    soundEngine.playDiceRoll();
-    triggerDiceAnim();
-
-    const legalCheck = getLegalMoveOptions(activeState, activeState.turn, expanded);
-    const curName = activeState.turn === 'white' ? whiteLabel : blackLabel;
-
-    if (!legalCheck.hasAnyLegalMove) {
-      const blockedNote = `${curName} تاس ${toPersianDigits(rolled[0])} و ${toPersianDigits(rolled[1])} آورد اما حرکت مجازی ندارد؛ نوبت به حریف می‌رسد.`;
-      const nextTurn = opponentOf(activeState.turn);
-      const passedState: MatchState = {
-        ...activeState,
-        turn: nextTurn,
-        phase: 'rolling',
-        dice: rolled,
-        remainingDice: [],
-        turnUndoStack: [],
-        lastMoveHighlight: null,
-        lastActionNote: blockedNote,
-      };
-      applyNewState(passedState, 'roll', true);
-      return;
-    }
-
-    const movingState: MatchState = {
-      ...activeState,
-      phase: 'moving',
-      dice: rolled,
-      remainingDice: expanded,
-      turnUndoStack: [],
-      lastMoveHighlight: null,
-      lastActionNote: `${curName} تاس ${toPersianDigits(rolled[0])} و ${toPersianDigits(rolled[1])} آورد.`,
-    };
-
-    applyNewState(movingState, 'roll', true);
+    executeLocalRoll(activeState);
   }, [
     isMyTurn,
     activeState,
@@ -762,10 +793,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
     mode,
     wsConnected,
     sendRollRequest,
-    whiteLabel,
-    blackLabel,
-    applyNewState,
-    triggerDiceAnim,
+    executeLocalRoll,
   ]);
 
   // Action: Execute Move Option (Broadcasts EVERY checker move LIVE via WebSocket + Firestore!)

@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@capacitor/android": "7",
+    "@capacitor/app": "7",
+    "@capacitor/browser": "7",
     "@capacitor/cli": "7",
     "@capacitor/core": "7",
     "@tailwindcss/vite": "^4.3.3",

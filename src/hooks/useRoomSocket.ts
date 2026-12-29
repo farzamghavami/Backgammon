@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { MatchState, OnlineRoom, RoomChatMessage } from '../game/types';
-import { getRoomWebSocketUrl } from '../utils/platform';
+import { getRoomWebSocketUrl, SERVER_URL_CHANGED_EVENT } from '../utils/platform';
 
 export type SocketEventType =
   | 'roll'
@@ -393,15 +393,34 @@ export function useRoomSocket({
       }
     };
 
+    const handleServerUrlChanged = () => {
+      if (disposed) return;
+      backoffRef.current = 600;
+      const existing = wsRef.current;
+      wsRef.current = null;
+      joinedRef.current = false;
+      setConnected(false);
+      if (existing) {
+        try {
+          existing.close();
+        } catch {
+          // ignore
+        }
+      }
+      connect();
+    };
+
     connect();
     document.addEventListener('visibilitychange', handleResume);
     window.addEventListener('online', handleOnline);
+    window.addEventListener(SERVER_URL_CHANGED_EVENT, handleServerUrlChanged);
 
     return () => {
       disposed = true;
       clearTimers();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener(SERVER_URL_CHANGED_EVENT, handleServerUrlChanged);
       joinedRef.current = false;
       const ws = wsRef.current;
       wsRef.current = null;

@@ -110,12 +110,12 @@ const CheckerPiece: React.FC<{
   return (
     <div
       data-checker-sample={!compactBar && !fixedSizePx ? '1' : undefined}
-      className={`relative ${
+      className={`relative shrink-0 ${
         fixedSizePx
           ? ''
           : compactBar
           ? 'w-[22px] h-[22px] mobile-landscape:w-[24px] mobile-landscape:h-[24px] sm:w-9 sm:h-9'
-          : 'w-[96%] sm:w-[84%] mobile-landscape:w-[min(88%,clamp(18px,6.6dvh,38px))] aspect-square max-w-[44px]'
+          : 'board-checker-size'
       } rounded-full transition-transform duration-120 ease-out select-none ${
         flyingGlow === 'hit'
           ? 'ring-2 ring-[#F59E0B] shadow-[0_14px_26px_rgba(0,0,0,0.68),0_0_18px_rgba(245,158,11,0.85)]'
@@ -636,12 +636,19 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     const sampleChecker = container.querySelector<HTMLElement>('[data-checker-sample="1"]');
     const sampleRect = sampleChecker?.getBoundingClientRect();
     const firstCol = container.querySelector<HTMLElement>('[data-point-col]');
-    const colWidth = firstCol?.getBoundingClientRect().width || 32;
+    const firstColRect = firstCol?.getBoundingClientRect();
+    const colWidth = firstColRect?.width || 32;
+    const colHeight = firstColRect?.height || 180;
     const checkerSize = Math.max(
       18,
-      Math.min(44, sampleRect && sampleRect.width > 12 ? sampleRect.width : colWidth * 0.86)
+      Math.min(
+        44,
+        sampleRect && sampleRect.width > 12
+          ? sampleRect.width
+          : Math.min(colWidth * 0.9, colHeight * 0.192)
+      )
     );
-    const stackStep = Math.max(12, checkerSize - 3.5);
+    const stackStep = checkerSize;
 
     const resolveCoord = (
       loc: BoardLocation,
@@ -655,7 +662,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
         const isTop = colEl.dataset.pointTop === '1';
         const x = r.left - wrapRect.left + r.width / 2;
         const clampedStack = Math.max(0, Math.min(4, stackIdx));
-        const edgePad = Math.max(2, checkerSize * 0.08);
+        const edgePad = r.height > 180 ? 4 : 2;
         const y = isTop
           ? r.top - wrapRect.top + edgePad + checkerSize / 2 + clampedStack * stackStep
           : r.bottom - wrapRect.top - edgePad - checkerSize / 2 - clampedStack * stackStep;
@@ -967,6 +974,31 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
     const visibleCount = Math.min(effectiveCount, 5);
     const displayPointNum = flipped ? 24 - idx : idx + 1;
 
+    const beaconOffsetClass =
+      visibleCount === 0
+        ? isTop
+          ? 'top-[14%]'
+          : 'bottom-[14%]'
+        : visibleCount === 1
+        ? isTop
+          ? 'top-[26%]'
+          : 'bottom-[26%]'
+        : visibleCount === 2
+        ? isTop
+          ? 'top-[44%]'
+          : 'bottom-[44%]'
+        : visibleCount === 3
+        ? isTop
+          ? 'top-[62%]'
+          : 'bottom-[62%]'
+        : visibleCount === 4
+        ? isTop
+          ? 'top-[76%]'
+          : 'bottom-[76%]'
+        : isTop
+        ? 'bottom-1'
+        : 'top-1';
+
     return (
       <div
         key={idx}
@@ -984,7 +1016,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             handlePointClick(idx);
           }
         }}
-        className={`relative flex-1 h-full flex ${
+        className={`relative min-w-0 min-h-0 w-full h-full flex ${
           isTop ? 'flex-col justify-start pt-0.5 sm:pt-1' : 'flex-col-reverse justify-start pb-0.5 sm:pb-1'
         } items-center select-none group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6C78A] ${
           isOrigin
@@ -1060,17 +1092,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
           </span>
         )}
 
-        {/* Checkers stack */}
+        {/* Checkers stack (size-contained so 1..15 checkers NEVER overflow or alter board geometry) */}
         <div
-          className={`relative z-10 w-full flex ${
-            isTop ? 'flex-col' : 'flex-col-reverse'
-          } items-center -space-y-1 sm:-space-y-1`}
+          className={`point-stack-zone relative z-10 w-full flex-1 min-h-0 flex ${
+            isTop ? 'flex-col justify-start' : 'flex-col-reverse justify-start'
+          } items-center`}
         >
           {owner &&
             Array.from({ length: visibleCount }).map((_, cIdx) => {
               const isTopChecker = cIdx === visibleCount - 1;
               return (
-                <div key={cIdx} className="w-full flex justify-center py-[0.5px]">
+                <div key={cIdx} className="w-full flex justify-center shrink-0">
                   <CheckerPiece
                     color={owner}
                     isTop={isTopChecker}
@@ -1083,15 +1115,15 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             })}
         </div>
 
-        {/* Legal Destination Beacon */}
+        {/* Legal Destination Beacon (absolute overlay so showing/hiding NEVER shifts layout) */}
         {destOption && (
           <div
-            className={`relative z-20 mt-0.5 mb-0.5 sm:mt-1 sm:mb-1 flex flex-col items-center pointer-events-none transition-transform duration-100 ${
+            className={`absolute left-1/2 -translate-x-1/2 ${beaconOffsetClass} z-20 flex flex-col items-center pointer-events-none transition-transform duration-100 ${
               isDragHoveredDest ? 'scale-125' : 'animate-subtle-pop'
             }`}
           >
             <div
-              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center text-[10px] font-bold shadow-md border ${
+              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center text-[10px] font-bold shadow-[0_2px_8px_rgba(0,0,0,0.75)] border ${
                 destOption.hasHit
                   ? 'bg-[#B45309] border-[#FDE68A] text-[#FFFBEB]'
                   : 'bg-[#1F6F47] border-[#A7F3D0] text-[#ECFDF5]'
@@ -1102,7 +1134,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 : toPersianDigits(destOption.steps.reduce((acc, s) => acc + s.die, 0))}
             </div>
             {(destOption.hasHit || destOption.isCombined) && (
-              <span className="hidden sm:inline mt-0.5 px-1 rounded bg-[#18110C]/85 text-[9px] text-[#F5EFE6] whitespace-nowrap">
+              <span className="hidden sm:inline mt-0.5 px-1 rounded bg-[#18110C]/90 text-[9px] text-[#F5EFE6] whitespace-nowrap shadow-sm">
                 {destOption.hasHit ? 'زدن' : 'ترکیبی'}
               </span>
             )}
@@ -1151,7 +1183,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
             className="relative flex gap-1.5 sm:gap-2.5 items-stretch mobile-landscape:h-full"
           >
             {/* Playing Surface: Clean Two-Panel Lacquered Iranian Wood Bed */}
-            <div className="relative flex-1 rounded-md sm:rounded-lg overflow-hidden border border-[#A87D3A]/60 grid grid-cols-[1fr_34px_1fr] mobile-landscape:grid-cols-[1fr_38px_1fr] sm:grid-cols-[1fr_54px_1fr] h-[54dvh] min-h-[360px] max-h-[490px] mobile-landscape:h-full mobile-landscape:min-h-0 mobile-landscape:max-h-none sm:h-auto sm:min-h-[470px] sm:max-h-none lg:min-h-[520px] bg-[#D6B689] shadow-[inset_0_0_20px_rgba(24,10,4,0.5)]">
+            <div className="relative flex-1 min-w-0 board-surface-height rounded-md sm:rounded-lg overflow-hidden border border-[#A87D3A]/60 grid grid-cols-[minmax(0,1fr)_34px_minmax(0,1fr)] mobile-landscape:grid-cols-[minmax(0,1fr)_38px_minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_54px_minmax(0,1fr)] bg-[#D6B689] shadow-[inset_0_0_20px_rgba(24,10,4,0.5)]">
               {/* Middle-Top Undo Button (centered cleanly over the top of the center spine) */}
               {canUndo && onUndo && (
                 <button
@@ -1169,23 +1201,23 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 </button>
               )}
               {/* Left Half — Clean Polished Iranian Maple/Walnut Wood Bed */}
-              <div className="relative flex flex-col justify-between py-4 mobile-landscape:py-3.5 sm:py-6 px-[2px] sm:px-1.5 persian-wood-bed overflow-hidden">
+              <div className="relative h-full min-w-0 min-h-0 grid grid-rows-[minmax(0,44fr)_minmax(0,12fr)_minmax(0,44fr)] py-4 mobile-landscape:py-3.5 sm:py-6 px-[2px] sm:px-1.5 persian-wood-bed overflow-hidden">
                 {/* Top & bottom carved walnut rail glaze for crisp point numbers */}
                 <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-4 mobile-landscape:h-3.5 sm:h-6 bg-gradient-to-b from-[#26140A]/85 via-[#2E180C]/60 to-transparent border-b border-[#D7B068]/25" />
                 <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-4 mobile-landscape:h-3.5 sm:h-6 bg-gradient-to-t from-[#26140A]/85 via-[#2E180C]/60 to-transparent border-t border-[#D7B068]/25" />
 
-                <div className="relative z-10 flex items-stretch h-[44%] gap-[1px] sm:gap-1">
+                <div className="relative z-10 grid grid-cols-6 h-full min-w-0 min-h-0 gap-[1px] sm:gap-1">
                   {topLeftIndices.map((idx) => renderPointColumn(idx, true))}
                 </div>
 
                 {/* Center Dice / Direct Roll, Double Response & Confirm Zone (Left Half) */}
-                <div className="relative z-30 h-[12%] flex items-center justify-center px-1">
+                <div className="relative z-30 h-full min-w-0 min-h-0 flex items-center justify-center px-0.5 sm:px-1">
                   {canRespondDouble &&
                   onRespondDouble &&
                   state.phase === 'double_offered' ? (
                     <div
                       dir="rtl"
-                      className="z-30 flex items-center justify-center gap-1.5 sm:gap-2 animate-subtle-pop"
+                      className="z-30 flex items-center justify-center gap-1 sm:gap-2 max-w-full animate-subtle-pop"
                     >
                       <button
                         type="button"
@@ -1195,7 +1227,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           e.stopPropagation();
                           onRespondDouble(true);
                         }}
-                        className="inline-flex items-center justify-center px-2.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-gradient-to-b from-[#34A869] to-[#237A4B] text-[#FAF5EC] font-extrabold text-[11px] sm:text-xs shadow-[0_6px_16px_rgba(0,0,0,0.55)] border border-[#A7F3D0]/70 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                        className="inline-flex items-center justify-center px-2 py-1 sm:px-4 sm:py-2 rounded-full bg-gradient-to-b from-[#34A869] to-[#237A4B] text-[#FAF5EC] font-extrabold text-[10px] sm:text-xs shadow-[0_6px_16px_rgba(0,0,0,0.55)] border border-[#A7F3D0]/70 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap disabled:opacity-60"
                       >
                         قبول ×{toPersianDigits(state.cubeValue * 2)}
                       </button>
@@ -1207,7 +1239,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           e.stopPropagation();
                           onRespondDouble(false);
                         }}
-                        className="inline-flex items-center justify-center px-2.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-gradient-to-b from-[#9B2C24] to-[#741D17] text-[#FAF5EC] font-extrabold text-[11px] sm:text-xs shadow-[0_6px_16px_rgba(0,0,0,0.55)] border border-[#FCA5A5]/50 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                        className="inline-flex items-center justify-center px-2 py-1 sm:px-4 sm:py-2 rounded-full bg-gradient-to-b from-[#9B2C24] to-[#741D17] text-[#FAF5EC] font-extrabold text-[10px] sm:text-xs shadow-[0_6px_16px_rgba(0,0,0,0.55)] border border-[#FCA5A5]/50 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap disabled:opacity-60"
                       >
                         انصراف
                       </button>
@@ -1223,9 +1255,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         e.stopPropagation();
                         onRollDice();
                       }}
-                      className="z-30 inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:px-5 sm:py-2 rounded-full bg-gradient-to-b from-[#E6C78A] to-[#B98632] text-[#18110C] font-extrabold text-xs sm:text-sm shadow-[0_6px_18px_rgba(0,0,0,0.5)] border border-[#FFF5DC]/75 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer animate-subtle-pop"
+                      className="z-30 inline-flex items-center gap-1.5 px-3 py-1 sm:px-5 sm:py-2 rounded-full bg-gradient-to-b from-[#E6C78A] to-[#B98632] text-[#18110C] font-extrabold text-[11px] sm:text-sm shadow-[0_6px_18px_rgba(0,0,0,0.5)] border border-[#FFF5DC]/75 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap animate-subtle-pop"
                     >
-                      <Dices className="w-4 h-4 shrink-0" />
+                      <Dices className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                       <span>ریختن تاس</span>
                     </button>
                   ) : canCommit &&
@@ -1239,14 +1271,18 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         e.stopPropagation();
                         onCommitTurn();
                       }}
-                      className="z-30 inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:px-5 sm:py-2 rounded-full bg-gradient-to-b from-[#34A869] to-[#237A4B] text-[#FAF5EC] font-extrabold text-xs sm:text-sm shadow-[0_6px_18px_rgba(0,0,0,0.5)] border border-[#A7F3D0]/70 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer animate-subtle-pop"
+                      className="z-30 inline-flex items-center gap-1.5 px-3 py-1 sm:px-5 sm:py-2 rounded-full bg-gradient-to-b from-[#34A869] to-[#237A4B] text-[#FAF5EC] font-extrabold text-[11px] sm:text-sm shadow-[0_6px_18px_rgba(0,0,0,0.5)] border border-[#A7F3D0]/70 hover:brightness-105 active:scale-95 transition-transform duration-120 cursor-pointer whitespace-nowrap animate-subtle-pop"
                     >
-                      <Check className="w-4 h-4 shrink-0" />
+                      <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                       <span>تأیید نوبت</span>
                     </button>
                   ) : state.dice.length > 0 &&
                     state.turn === (flipped ? 'white' : 'black') ? (
-                    <div className="flex items-center gap-1.5 sm:gap-3 z-30 pointer-events-none">
+                    <div
+                      className={`flex items-center justify-center max-w-full z-30 pointer-events-none ${
+                        renderedDice.length > 2 ? 'gap-1 sm:gap-2' : 'gap-2 sm:gap-3'
+                      }`}
+                    >
                       {renderedDice.map((d, dIdx) => (
                         <DieFace
                           key={d.key}
@@ -1255,14 +1291,14 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           rolling={isRollingAnim}
                           staggerMs={dIdx * 40}
                           ownerColor={state.turn}
-                          size="sm"
+                          size={renderedDice.length > 2 ? 'xs' : 'sm'}
                         />
                       ))}
                     </div>
                   ) : null}
                 </div>
 
-                <div className="relative z-10 flex items-stretch h-[44%] gap-[1px] sm:gap-1">
+                <div className="relative z-10 grid grid-cols-6 h-full min-w-0 min-h-0 gap-[1px] sm:gap-1">
                   {bottomLeftIndices.map((idx) => renderPointColumn(idx, false))}
                 </div>
               </div>
@@ -1280,7 +1316,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                     onSelectOrigin(selectedOrigin === 'bar' ? null : 'bar');
                   }
                 }}
-                className={`relative flex flex-col items-center justify-between py-2 sm:py-3 bg-gradient-to-r from-[#23130A] via-[#372013] to-[#211109] border-x border-[#D7B068]/60 shadow-[inset_0_0_14px_rgba(0,0,0,0.82)] ${
+                className={`relative h-full min-w-0 min-h-0 overflow-hidden flex flex-col items-center justify-between py-2 sm:py-3 bg-gradient-to-r from-[#23130A] via-[#372013] to-[#211109] border-x border-[#D7B068]/60 shadow-[inset_0_0_14px_rgba(0,0,0,0.82)] ${
                   barOriginAvailable
                     ? dragState
                       ? 'cursor-grabbing touch-none'
@@ -1314,10 +1350,10 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
 
                 <div
                   data-bar-container="1"
-                  className="relative z-10 flex-1 flex flex-col items-center justify-between gap-1 w-full px-0.5 py-1"
+                  className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-between gap-1 w-full px-0.5 py-1"
                 >
                   {/* Upper bar slot: White hit checkers */}
-                  <div className="flex-1 w-full flex flex-col items-center justify-end pb-1">
+                  <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-end pb-1">
                     {state.barWhite -
                       (dragState?.origin === 'bar' && dragState.color === 'white' ? 1 : 0) >
                       0 && (
@@ -1388,7 +1424,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   )}
 
                   {/* Lower bar slot: Black hit checkers */}
-                  <div className="flex-1 w-full flex flex-col items-center justify-start pt-1">
+                  <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-start pt-1">
                     {state.barBlack -
                       (dragState?.origin === 'bar' && dragState.color === 'black' ? 1 : 0) >
                       0 && (
@@ -1429,17 +1465,17 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
               </div>
 
               {/* Right Half (Home Boards) — Clean Polished Iranian Maple/Walnut Wood Bed */}
-              <div className="relative flex flex-col justify-between py-4 mobile-landscape:py-3.5 sm:py-6 px-[2px] sm:px-1.5 persian-wood-bed overflow-hidden">
+              <div className="relative h-full min-w-0 min-h-0 grid grid-rows-[minmax(0,44fr)_minmax(0,12fr)_minmax(0,44fr)] py-4 mobile-landscape:py-3.5 sm:py-6 px-[2px] sm:px-1.5 persian-wood-bed overflow-hidden">
                 {/* Top & bottom carved walnut rail glaze for crisp point numbers */}
                 <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-4 mobile-landscape:h-3.5 sm:h-6 bg-gradient-to-b from-[#26140A]/85 via-[#2E180C]/60 to-transparent border-b border-[#D7B068]/25" />
                 <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-4 mobile-landscape:h-3.5 sm:h-6 bg-gradient-to-t from-[#26140A]/85 via-[#2E180C]/60 to-transparent border-t border-[#D7B068]/25" />
 
-                <div className="relative z-10 flex items-stretch h-[44%] gap-[1px] sm:gap-1">
+                <div className="relative z-10 grid grid-cols-6 h-full min-w-0 min-h-0 gap-[1px] sm:gap-1">
                   {topRightIndices.map((idx) => renderPointColumn(idx, true))}
                 </div>
 
                 {/* Center Dice / Direct Roll & Confirm Zone (Right Half) */}
-                <div className="relative z-30 h-[12%] flex items-center justify-center">
+                <div className="relative z-30 h-full min-w-0 min-h-0 flex items-center justify-center px-0.5 sm:px-1">
                   {canRoll &&
                   onRollDice &&
                   state.phase === 'rolling' &&
@@ -1451,9 +1487,9 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         e.stopPropagation();
                         onRollDice();
                       }}
-                      className="z-30 inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:px-5 sm:py-2 rounded-full bg-gradient-to-b from-[#E6C78A] to-[#B98632] text-[#18110C] font-extrabold text-xs sm:text-sm shadow-[0_6px_18px_rgba(0,0,0,0.5)] border border-[#FFF5DC]/75 hover:brightness-105 active:scale-95 transition-transform cursor-pointer animate-subtle-pop"
+                      className="z-30 inline-flex items-center gap-1.5 px-3 py-1 sm:px-5 sm:py-2 rounded-full bg-gradient-to-b from-[#E6C78A] to-[#B98632] text-[#18110C] font-extrabold text-[11px] sm:text-sm shadow-[0_6px_18px_rgba(0,0,0,0.5)] border border-[#FFF5DC]/75 hover:brightness-105 active:scale-95 transition-transform cursor-pointer whitespace-nowrap animate-subtle-pop"
                     >
-                      <Dices className="w-4 h-4 shrink-0" />
+                      <Dices className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                       <span>ریختن تاس</span>
                     </button>
                   ) : canCommit &&
@@ -1467,14 +1503,18 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                         e.stopPropagation();
                         onCommitTurn();
                       }}
-                      className="z-30 inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:px-5 sm:py-2 rounded-full bg-gradient-to-b from-[#34A869] to-[#237A4B] text-[#FAF5EC] font-extrabold text-xs sm:text-sm shadow-[0_6px_18px_rgba(0,0,0,0.5)] border border-[#A7F3D0]/70 hover:brightness-105 active:scale-95 transition-transform cursor-pointer animate-subtle-pop"
+                      className="z-30 inline-flex items-center gap-1.5 px-3 py-1 sm:px-5 sm:py-2 rounded-full bg-gradient-to-b from-[#34A869] to-[#237A4B] text-[#FAF5EC] font-extrabold text-[11px] sm:text-sm shadow-[0_6px_18px_rgba(0,0,0,0.5)] border border-[#A7F3D0]/70 hover:brightness-105 active:scale-95 transition-transform cursor-pointer whitespace-nowrap animate-subtle-pop"
                     >
-                      <Check className="w-4 h-4 shrink-0" />
+                      <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                       <span>تأیید نوبت</span>
                     </button>
                   ) : state.dice.length > 0 &&
                     state.turn === (flipped ? 'black' : 'white') ? (
-                    <div className="flex items-center gap-1.5 sm:gap-3 z-30 pointer-events-none">
+                    <div
+                      className={`flex items-center justify-center max-w-full z-30 pointer-events-none ${
+                        renderedDice.length > 2 ? 'gap-1 sm:gap-2' : 'gap-2 sm:gap-3'
+                      }`}
+                    >
                       {renderedDice.map((d, dIdx) => (
                         <DieFace
                           key={d.key}
@@ -1483,21 +1523,21 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                           rolling={isRollingAnim}
                           staggerMs={dIdx * 40}
                           ownerColor={state.turn}
-                          size="sm"
+                          size={renderedDice.length > 2 ? 'xs' : 'sm'}
                         />
                       ))}
                     </div>
                   ) : null}
                 </div>
 
-                <div className="relative z-10 flex items-stretch h-[44%] gap-[1px] sm:gap-1">
+                <div className="relative z-10 grid grid-cols-6 h-full min-w-0 min-h-0 gap-[1px] sm:gap-1">
                   {bottomRightIndices.map((idx) => renderPointColumn(idx, false))}
                 </div>
               </div>
             </div>
 
             {/* Side Bear-Off Tray: Carved Walnut Pocket with Brass Trim */}
-            <div className="hidden mobile-landscape:flex sm:flex w-10 sm:w-14 flex-col justify-between gap-1.5 sm:gap-2 bg-gradient-to-b from-[#1F120A] via-[#170D07] to-[#1F120A] rounded-lg p-1 sm:p-1.5 border border-[#D7B068]/50 shadow-[inset_0_2px_12px_rgba(0,0,0,0.88)]">
+            <div className="hidden mobile-landscape:flex sm:flex w-10 sm:w-14 shrink-0 min-h-0 overflow-hidden flex-col justify-between gap-1.5 sm:gap-2 bg-gradient-to-b from-[#1F120A] via-[#170D07] to-[#1F120A] rounded-lg p-1 sm:p-1.5 border border-[#D7B068]/50 shadow-[inset_0_2px_12px_rgba(0,0,0,0.88)]">
               <button
                 type="button"
                 data-off-slot={topTrayColor}
@@ -1505,7 +1545,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 onClick={() => {
                   if (isBearOffTop && bearOffOption) onExecuteOption(bearOffOption);
                 }}
-                className={`flex-1 rounded-md p-1 flex flex-col justify-start items-center gap-[3px] border transition-all ${
+                className={`relative flex-1 min-h-0 overflow-hidden rounded-md p-1 flex flex-col justify-start items-center gap-[2px] border transition-colors ${
                   isBearOffTop && dragState?.hoveredDest === 'off'
                     ? 'bg-[#34D399]/45 border-[#A7F3D0] ring-2 ring-[#A7F3D0] shadow-[0_0_18px_rgba(52,211,153,0.6)] cursor-pointer'
                     : isBearOffTop
@@ -1514,14 +1554,14 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 }`}
                 title="جایگاه خروج مهره‌ها"
               >
-                <span className="text-[10px] font-bold text-[#D7B068] tabular-nums-fa mb-0.5">
+                <span className="text-[10px] font-bold text-[#D7B068] tabular-nums-fa shrink-0 leading-none mb-0.5">
                   {toPersianDigits(topTrayCount)}
                 </span>
-                <div className="w-full flex flex-col gap-[2px]">
+                <div className="w-full flex-1 min-h-0 flex flex-col gap-[1.5px] sm:gap-[2px] overflow-hidden">
                   {Array.from({ length: topTrayCount }).map((_, i) => (
                     <div
                       key={i}
-                      className={`h-2 w-full rounded-[2px] border ${
+                      className={`h-[5px] sm:h-[7px] shrink-0 w-full rounded-[2px] border ${
                         topTrayColor === 'white'
                           ? 'bg-gradient-to-r from-[#DFCAA4] via-[#FAF3E4] to-[#C8AE82] border-[#9C7D4C]'
                           : 'bg-gradient-to-r from-[#18100C] via-[#412D23] to-[#140C08] border-[#C99A49]/50'
@@ -1530,13 +1570,13 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   ))}
                 </div>
                 {isBearOffTop && (
-                  <span className="mt-auto text-[10px] font-bold text-[#A7F3D0]">
+                  <span className="absolute bottom-1 inset-x-0 text-center text-[9.5px] font-bold text-[#A7F3D0] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] pointer-events-none">
                     خروج
                   </span>
                 )}
               </button>
 
-              <div className="h-[1px] bg-[#C99A49]/30 w-full" />
+              <div className="h-[1px] bg-[#C99A49]/30 w-full shrink-0" />
 
               <button
                 type="button"
@@ -1545,7 +1585,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 onClick={() => {
                   if (isBearOffBottom && bearOffOption) onExecuteOption(bearOffOption);
                 }}
-                className={`flex-1 rounded-md p-1 flex flex-col-reverse justify-start items-center gap-[3px] border transition-all ${
+                className={`relative flex-1 min-h-0 overflow-hidden rounded-md p-1 flex flex-col-reverse justify-start items-center gap-[2px] border transition-colors ${
                   isBearOffBottom && dragState?.hoveredDest === 'off'
                     ? 'bg-[#34D399]/45 border-[#A7F3D0] ring-2 ring-[#A7F3D0] shadow-[0_0_18px_rgba(52,211,153,0.6)] cursor-pointer'
                     : isBearOffBottom
@@ -1554,14 +1594,14 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                 }`}
                 title="جایگاه خروج مهره‌ها"
               >
-                <span className="text-[10px] font-bold text-[#D7B068] tabular-nums-fa mt-0.5">
+                <span className="text-[10px] font-bold text-[#D7B068] tabular-nums-fa shrink-0 leading-none mt-0.5">
                   {toPersianDigits(bottomTrayCount)}
                 </span>
-                <div className="w-full flex flex-col-reverse gap-[2px]">
+                <div className="w-full flex-1 min-h-0 flex flex-col-reverse gap-[1.5px] sm:gap-[2px] overflow-hidden">
                   {Array.from({ length: bottomTrayCount }).map((_, i) => (
                     <div
                       key={i}
-                      className={`h-2 w-full rounded-[2px] border ${
+                      className={`h-[5px] sm:h-[7px] shrink-0 w-full rounded-[2px] border ${
                         bottomTrayColor === 'white'
                           ? 'bg-gradient-to-r from-[#DFCAA4] via-[#FAF3E4] to-[#C8AE82] border-[#9C7D4C]'
                           : 'bg-gradient-to-r from-[#18100C] via-[#412D23] to-[#140C08] border-[#C99A49]/50'
@@ -1570,7 +1610,7 @@ export const BackgammonBoard: React.FC<BackgammonBoardProps> = ({
                   ))}
                 </div>
                 {isBearOffBottom && (
-                  <span className="mb-auto text-[10px] font-bold text-[#A7F3D0]">
+                  <span className="absolute top-1 inset-x-0 text-center text-[9.5px] font-bold text-[#A7F3D0] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] pointer-events-none">
                     خروج
                   </span>
                 )}

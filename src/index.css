@@ -219,6 +219,50 @@
   contain: layout style;
 }
 
+.point-stack-zone {
+  container-type: size;
+}
+
+.board-checker-size {
+  width: min(94cqw, 19.2cqh, 44px);
+  height: min(94cqw, 19.2cqh, 44px);
+}
+
+@media (min-width: 640px) {
+  .board-checker-size {
+    width: min(86cqw, 19.2cqh, 44px);
+    height: min(86cqw, 19.2cqh, 44px);
+  }
+}
+
+.board-surface-height {
+  height: 54dvh;
+  min-height: 360px;
+  max-height: 480px;
+}
+
+@media (min-width: 640px) {
+  .board-surface-height {
+    height: 480px;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .board-surface-height {
+    height: 540px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .board-surface-height {
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-dice-tumble,
   .animate-subtle-pop,
