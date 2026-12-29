@@ -14,11 +14,12 @@ if (rootEl) {
   );
 }
 
-// Register PWA Service Worker safely after mount & load (skipped inside native Capacitor apps)
+// Register PWA Service Worker safely after mount & load (skipped inside native Capacitor apps & auth bridge)
 if (
   import.meta.env.PROD &&
   !isNativeApp() &&
   typeof window !== 'undefined' &&
+  !window.location.search.includes('native_auth=1') &&
   'serviceWorker' in navigator
 ) {
   window.addEventListener('load', () => {

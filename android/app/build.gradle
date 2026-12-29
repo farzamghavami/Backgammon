@@ -7,8 +7,8 @@ android {
         applicationId "ir.takhtenard.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.3"
+        versionCode 5
+        versionName "1.4"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -47,12 +47,16 @@ apply from: 'capacitor.build.gradle'
 def servicesJSON = file('google-services.json')
 if (servicesJSON.exists() && servicesJSON.text) {
     apply plugin: 'com.google.gms.google-services'
+    android.defaultConfig {
+        resValue "bool", "has_google_services_json", "true"
+    }
 } else {
-    logger.warn("google-services.json not found; using fallback Firebase resources from firebase-applet-config.json. Add android/app/google-services.json from Firebase Console before building a release APK.")
+    logger.info("google-services.json not found; using built-in localhost auth bridge & fallback Firebase resources.")
     def webConfigFile = file('../../firebase-applet-config.json')
-    if (webConfigFile.exists()) {
-        def cfg = new groovy.json.JsonSlurper().parseText(webConfigFile.text)
-        android.defaultConfig {
+    android.defaultConfig {
+        resValue "bool", "has_google_services_json", "false"
+        if (webConfigFile.exists()) {
+            def cfg = new groovy.json.JsonSlurper().parseText(webConfigFile.text)
             if (cfg.oAuthClientId) resValue "string", "default_web_client_id", cfg.oAuthClientId.toString()
             if (cfg.apiKey) resValue "string", "google_api_key", cfg.apiKey.toString()
             if (cfg.appId) resValue "string", "google_app_id", cfg.appId.toString()

@@ -75,10 +75,22 @@ export const NativeAuthBridgeView: React.FC = () => {
     setLoginCode(encrypted.loginCode);
     setDeepLinkUrl(encrypted.deepLinkUrl);
 
-    // Trigger Android deep link back into the APK automatically
+    // When served by the APK's built-in loopback auth server, POST the encrypted code directly
+    // back to the app so login completes automatically even if the phone blocks custom URL redirects.
+    const isLocalBridge =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (isLocalBridge) {
+      await fetch('/__auth_complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: encrypted.loginCode }),
+      }).catch(() => {});
+    }
+
+    // Trigger Android deep link back into the APK automatically as well
     window.setTimeout(() => {
       window.location.href = encrypted.deepLinkUrl;
-    }, 150);
+    }, 120);
   };
 
   // Handle redirect-based fallback completion if a browser blocked popups

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { User } from 'firebase/auth';
@@ -40,6 +40,7 @@ import { OnlineLobbyView } from './components/OnlineLobbyView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RulesModal } from './components/RulesModal';
 import { useMobileLandscape } from './hooks/useMobileLandscape';
+import { LocalAuthBridge } from './utils/localAuthBridge';
 import {
   createNativeAuthRequest,
   decryptNativeAuthPayload,
@@ -116,13 +117,29 @@ export default function App() {
     }
   };
 
+  const authCompletionLockRef = useRef<boolean>(false);
+  const lastCompletedAuthCodeRef = useRef<string | null>(null);
+
   const completeNativeAuthInput = useCallback(async (rawInput: string) => {
+    const extracted = extractNativeAuthCode(rawInput) || rawInput.trim();
+    if (!extracted) return;
+    if (
+      authCompletionLockRef.current ||
+      lastCompletedAuthCodeRef.current === extracted
+    ) {
+      return;
+    }
+
+    authCompletionLockRef.current = true;
     setNativeAuthCompleting(true);
     setAuthError(null);
     try {
-      const tokens = await decryptNativeAuthPayload(rawInput);
+      const tokens = await decryptNativeAuthPayload(extracted);
       await signInWithGoogleTokens(tokens.idToken, tokens.accessToken);
+      lastCompletedAuthCodeRef.current = extracted;
       setNativeAuthWaiting(false);
+      await Browser.close().catch(() => {});
+      await LocalAuthBridge.stopServer().catch(() => {});
       setView((cur) => (cur === 'home' ? 'lobby' : cur));
     } catch (err) {
       const msg =
@@ -132,6 +149,7 @@ export default function App() {
       setAuthError(msg);
       throw err;
     } finally {
+      authCompletionLockRef.current = false;
       setNativeAuthCompleting(false);
     }
   }, []);
@@ -166,7 +184,7 @@ export default function App() {
     return unsub;
   }, [bridgeMode]);
 
-  // Listen for Android APK deep links (ir.takhtenard.app://auth#code=... & room invites)
+  // Listen for Android APK local auth callback & deep links (ir.takhtenard.app://auth#code=... & room invites)
   useEffect(() => {
     if (bridgeMode || !isNativeApp()) return;
     let disposed = false;
@@ -188,8 +206,20 @@ export default function App() {
       }
     };
 
-    const listenerPromise = CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+    const appUrlListener = CapacitorApp.addListener('appUrlOpen', ({ url }) => {
       void handleDeepLinkUrl(url);
+    });
+
+    const localBridgeListener = LocalAuthBridge.addListener('authCodeReceived', ({ code }) => {
+      if (disposed || !code) return;
+      void completeNativeAuthInput(code).catch(() => {});
+    });
+
+    const browserFinishedListener = Browser.addListener('browserFinished', () => {
+      if (disposed) return;
+      if (!authCompletionLockRef.current) {
+        setNativeAuthCompleting(false);
+      }
     });
 
     void CapacitorApp.getLaunchUrl()
@@ -202,7 +232,9 @@ export default function App() {
 
     return () => {
       disposed = true;
-      void listenerPromise.then((handle) => handle.remove()).catch(() => {});
+      void appUrlListener.then((handle) => handle.remove()).catch(() => {});
+      void localBridgeListener.then((handle) => handle.remove()).catch(() => {});
+      void browserFinishedListener.then((handle) => handle.remove()).catch(() => {});
     };
   }, [bridgeMode, completeNativeAuthInput]);
 
@@ -248,39 +280,53 @@ export default function App() {
     if (isNativeApp()) {
       setNativeAuthCompleting(true);
       try {
-        await signInWithGoogleNative();
-        setNativeAuthWaiting(false);
-        return;
-      } catch (err) {
-        if (isNativeSignInCancelledError(err)) {
-          return;
-        }
-
-        // If a developer explicitly baked VITE_SERVER_URL into the APK and native SHA-1 isn't configured yet,
-        // transparently fall back to the Chrome Custom Tabs auth bridge without asking the user for a URL.
-        const bakedServerUrl = getBakedServerUrl();
-        if (bakedServerUrl && isNativeSignInConfigError(err)) {
+        // 1) If google-services.json was added during APK build, try native Google Play Services picker first
+        const nativeCfg = await LocalAuthBridge.hasNativeGoogleConfig().catch(() => ({
+          configured: false,
+        }));
+        if (nativeCfg.configured) {
           try {
-            const { authUrl } = createNativeAuthRequest(bakedServerUrl);
-            setNativeAuthWaiting(true);
-            await Browser.open({
-              url: authUrl,
-              toolbarColor: '#18110C',
-              presentationStyle: 'fullscreen',
-            });
+            await signInWithGoogleNative();
+            setNativeAuthWaiting(false);
             return;
-          } catch {
-            // Fall through to friendly Persian error message below
+          } catch (err) {
+            if (isNativeSignInCancelledError(err)) {
+              return;
+            }
+            if (!isNativeSignInConfigError(err)) {
+              throw err;
+            }
+            // Fall through to built-in zero-config local auth bridge below
           }
         }
 
-        if (isNativeSignInConfigError(err)) {
+        // 2) Zero-config built-in loopback auth bridge (works immediately with Firebase Auth without google-services.json or any server URL!)
+        let bridgeBaseUrl: string | null = null;
+        try {
+          const started = await LocalAuthBridge.startServer();
+          bridgeBaseUrl = started.url;
+        } catch {
+          bridgeBaseUrl = getBakedServerUrl();
+        }
+
+        if (!bridgeBaseUrl) {
           setAuthError(
-            'تنظیمات ورود بومی گوگل در این نسخه APK کامل نیست (فایل google-services.json و کلید SHA-1 باید در Firebase Console ثبت شده باشد).'
+            'راه‌اندازی پنجره ورود گوگل ناموفق بود. لطفاً یک بار برنامه را ببندید و دوباره امتحان کنید.'
           );
-        } else {
+          return;
+        }
+
+        const { authUrl } = createNativeAuthRequest(bridgeBaseUrl);
+        setNativeAuthWaiting(true);
+        await Browser.open({
+          url: authUrl,
+          toolbarColor: '#18110C',
+          presentationStyle: 'fullscreen',
+        });
+      } catch (err) {
+        if (!isNativeSignInCancelledError(err)) {
           setAuthError(
-            'ورود با حساب گوگل انجام نشد. لطفاً اتصال اینترنت و به‌روز بودن Google Play Services را بررسی کرده و دوباره تلاش کنید.'
+            'ورود با حساب گوگل انجام نشد. لطفاً اتصال اینترنت و فعال بودن مرورگر Chrome روی گوشی را بررسی کرده و دوباره تلاش کنید.'
           );
         }
       } finally {
