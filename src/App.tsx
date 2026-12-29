@@ -48,7 +48,7 @@ import {
   extractRoomCodeFromUrl,
   hasPendingNativeAuth,
 } from './utils/nativeAuth';
-import { getBakedServerUrl, isNativeApp } from './utils/platform';
+import { getConfiguredServerUrl, isNativeApp } from './utils/platform';
 
 type ActiveView = 'home' | 'play' | 'lobby' | 'leaderboard';
 
@@ -300,18 +300,12 @@ export default function App() {
           }
         }
 
-        // 2) Zero-config built-in loopback auth bridge (works immediately with Firebase Auth without google-services.json or any server URL!)
-        let bridgeBaseUrl: string | null = null;
-        try {
-          const started = await LocalAuthBridge.startServer();
-          bridgeBaseUrl = started.url;
-        } catch {
-          bridgeBaseUrl = getBakedServerUrl();
-        }
-
+        // 2) Zero-config Firebase-authorized domain bridge (uses built-in published app URL in real Chrome
+        // because AI Studio Firebase projects do not allow `localhost` in Firebase Auth authorizedDomains).
+        const bridgeBaseUrl = getConfiguredServerUrl();
         if (!bridgeBaseUrl) {
           setAuthError(
-            'راه‌اندازی پنجره ورود گوگل ناموفق بود. لطفاً یک بار برنامه را ببندید و دوباره امتحان کنید.'
+            'آدرس سرور احراز هویت تنظیم نشده است. لطفاً برنامه را به‌روزرسانی کنید.'
           );
           return;
         }

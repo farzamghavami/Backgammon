@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 
 export const NATIVE_APP_SCHEME = 'ir.takhtenard.app';
+export const DEFAULT_PUBLIC_SERVER_URL = 'https://backgommonghavami.ai.studio';
 const CUSTOM_SERVER_URL_KEY = 'nard_native_server_url_v1';
 export const SERVER_URL_CHANGED_EVENT = 'nard:server-url-changed';
 
@@ -39,10 +40,14 @@ export function normalizeServerUrl(raw: string | null | undefined): string | nul
 }
 
 /**
- * Returns the server URL baked into the build via VITE_SERVER_URL, if any.
+ * Returns the server URL baked into the build via VITE_SERVER_URL, or the default
+ * Firebase-authorized published app URL so APK builds work out of the box with zero setup.
  */
 export function getBakedServerUrl(): string | null {
-  return normalizeServerUrl(import.meta.env.VITE_SERVER_URL as string | undefined);
+  return (
+    normalizeServerUrl(import.meta.env.VITE_SERVER_URL as string | undefined) ||
+    DEFAULT_PUBLIC_SERVER_URL
+  );
 }
 
 /**

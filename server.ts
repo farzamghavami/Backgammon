@@ -645,6 +645,7 @@ async function startServer(): Promise<void> {
           parsed.hostname === 'localhost' ||
           parsed.hostname === '127.0.0.1' ||
           parsed.hostname.endsWith('.run.app') ||
+          parsed.hostname.endsWith('.ai.studio') ||
           parsed.hostname.endsWith('.web.app') ||
           parsed.hostname.endsWith('.firebaseapp.com');
         if (isAllowedApiOrigin) {
@@ -708,6 +709,7 @@ async function startServer(): Promise<void> {
           originHostname === 'localhost' ||
           originHostname === '127.0.0.1' ||
           originHostname.endsWith('.run.app') ||
+          originHostname.endsWith('.ai.studio') ||
           originHostname.endsWith('.web.app') ||
           originHostname.endsWith('.firebaseapp.com');
 
