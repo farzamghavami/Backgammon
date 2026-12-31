@@ -33,6 +33,12 @@ export class ErrorBoundary extends React.Component<
         friendly = 'دسترسی لازم برای این عملیات وجود ندارد. لطفاً دوباره وارد حساب خود شوید.';
       } else if (this.state.message.includes('Quota exceeded')) {
         friendly = 'سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا مجدداً تلاش کنید.';
+      } else if (
+        this.state.message.includes('client is offline') ||
+        this.state.message.includes('Could not reach Cloud Firestore')
+      ) {
+        friendly =
+          'اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید.';
       }
 
       return (

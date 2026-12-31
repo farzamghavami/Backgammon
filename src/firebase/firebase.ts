@@ -79,6 +79,9 @@ const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -285,11 +288,54 @@ function sanitizePhotoURL(url: string | null | undefined): string {
 }
 
 const inFlightProfileEnsure = new Map<string, Promise<PlayerProfile>>();
+const syncedProfileUids = new Set<string>();
+
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'failed-precondition' ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore backend') ||
+    msg.includes("backend didn't respond") ||
+    msg.includes('firestore_write_timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network error')
+  );
+}
+
+function buildFallbackProfile(user: User): PlayerProfile {
+  return {
+    uid: user.uid,
+    displayName: sanitizeDisplayName(user.displayName),
+    photoURL: sanitizePhotoURL(user.photoURL),
+    rating: 1000,
+    wins: 0,
+    losses: 0,
+    gamesPlayed: 0,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+}
+
+export function isPlayerProfileSynced(uid: string): boolean {
+  return syncedProfileUids.has(uid);
+}
 
 export async function ensurePlayerProfile(user: User): Promise<PlayerProfile> {
   const existingPromise = inFlightProfileEnsure.get(user.uid);
   if (existingPromise) {
     return existingPromise;
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return buildFallbackProfile(user);
   }
 
   const run = (async (): Promise<PlayerProfile> => {
@@ -300,10 +346,28 @@ export async function ensurePlayerProfile(user: User): Promise<PlayerProfile> {
     try {
       snap = await getDoc(ref);
     } catch (error) {
-      handleFirestoreError(error, OperationType.GET, path);
+      if (isFirestoreOfflineError(error)) {
+        // Retry once after brief backoff in case VPN/network just finished handshaking
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          try {
+            snap = await getDoc(ref);
+          } catch (retryErr) {
+            if (isFirestoreOfflineError(retryErr)) {
+              return buildFallbackProfile(user);
+            }
+            handleFirestoreError(retryErr, OperationType.GET, path);
+          }
+        } else {
+          return buildFallbackProfile(user);
+        }
+      } else {
+        handleFirestoreError(error, OperationType.GET, path);
+      }
     }
 
-    if (snap.exists()) {
+    if (snap && snap.exists()) {
+      syncedProfileUids.add(user.uid);
       return snap.data() as PlayerProfile;
     }
 
@@ -321,16 +385,21 @@ export async function ensurePlayerProfile(user: User): Promise<PlayerProfile> {
 
     try {
       await setDoc(ref, newProfile);
+      syncedProfileUids.add(user.uid);
       return {
         ...newProfile,
         createdAt: new Date(),
         updatedAt: new Date(),
       };
     } catch (error) {
+      if (isFirestoreOfflineError(error)) {
+        return buildFallbackProfile(user);
+      }
       // If a concurrent tab/session just created the profile milliseconds earlier, read it back cleanly
       try {
         const retrySnap = await getDoc(ref);
         if (retrySnap.exists()) {
+          syncedProfileUids.add(user.uid);
           return retrySnap.data() as PlayerProfile;
         }
       } catch {
@@ -494,6 +563,98 @@ function generateRoomCode(): string {
   return code;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function toFirestoreRestValue(val: unknown): Record<string, unknown> {
+  if (typeof val === 'string') return { stringValue: val };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (Array.isArray(val)) {
+    return {
+      arrayValue: {
+        values: val.map((item) => toFirestoreRestValue(item)),
+      },
+    };
+  }
+  return { nullValue: null };
+}
+
+async function createRoomViaRestFallback(
+  user: User,
+  roomCode: string,
+  plainFields: Record<string, unknown>
+): Promise<void> {
+  const idToken = await user.getIdToken();
+  const projectId = firebaseConfig.projectId;
+  const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
+  const docName = `projects/${projectId}/databases/${databaseId}/documents/rooms/${roomCode}`;
+  const fields: Record<string, Record<string, unknown>> = {};
+  for (const [key, val] of Object.entries(plainFields)) {
+    fields[key] = toFirestoreRestValue(val);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents:commit`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: {
+                name: docName,
+                fields,
+              },
+              currentDocument: { exists: false },
+              updateTransforms: [
+                { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+              ],
+            },
+          ],
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      let errMsg = `Firestore REST error (${res.status})`;
+      try {
+        const body = (await res.json()) as { error?: { message?: string } };
+        if (body?.error?.message) {
+          errMsg = body.error.message;
+        }
+      } catch {
+        // Ignore JSON parse error
+      }
+      throw new Error(errMsg);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function createOnlineRoom(
   user: User,
   options: { isPublic: boolean; targetScore: number; useDoublingCube: boolean }
@@ -502,7 +663,7 @@ export async function createOnlineRoom(
   const path = `rooms/${roomCode}`;
   const initial = createInitialMatchState(options.targetScore, options.useDoublingCube, 'white');
 
-  const roomDoc = {
+  const plainRoomFields = {
     roomCode,
     isPublic: options.isPublic,
     lobbyState: options.isPublic ? 'public_waiting' : 'private_waiting',
@@ -534,14 +695,30 @@ export async function createOnlineRoom(
     lastWinType: initial.lastWinType,
     matchWinner: initial.matchWinner,
     lastActionNote: 'اتاق ساخته شد؛ در انتظار پیوستن حریف...',
+  };
+
+  const roomDoc = {
+    ...plainRoomFields,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
   try {
-    await setDoc(doc(db, 'rooms', roomCode), roomDoc);
+    await withTimeout(
+      setDoc(doc(db, 'rooms', roomCode), roomDoc),
+      10_000,
+      'FIRESTORE_WRITE_TIMEOUT: Could not reach Cloud Firestore backend.'
+    );
     return roomCode;
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      try {
+        await createRoomViaRestFallback(user, roomCode, plainRoomFields);
+        return roomCode;
+      } catch (restErr) {
+        handleFirestoreError(restErr, OperationType.CREATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -572,35 +749,39 @@ export async function joinOnlineRoomByCode(
   const path = `rooms/${roomCode}`;
   const ref = doc(db, 'rooms', roomCode);
   try {
-    return await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) {
-        return { status: 'not_found' as const, roomCode };
-      }
-      const data = snap.data() as OnlineRoom;
-      if (data.whiteUid === user.uid || data.blackUid === user.uid) {
-        return { status: 'rejoined' as const, roomCode };
-      }
-      if (
-        (data.lobbyState !== 'public_waiting' && data.lobbyState !== 'private_waiting') ||
-        data.blackUid !== ''
-      ) {
-        return { status: 'full' as const, roomCode };
-      }
+    return await withTimeout(
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) {
+          return { status: 'not_found' as const, roomCode };
+        }
+        const data = snap.data() as OnlineRoom;
+        if (data.whiteUid === user.uid || data.blackUid === user.uid) {
+          return { status: 'rejoined' as const, roomCode };
+        }
+        if (
+          (data.lobbyState !== 'public_waiting' && data.lobbyState !== 'private_waiting') ||
+          data.blackUid !== ''
+        ) {
+          return { status: 'full' as const, roomCode };
+        }
 
-      const joinerName = sanitizeDisplayName(user.displayName);
-      const openingTurn = Math.random() < 0.5 ? 'white' : 'black';
-      const starterLabel = openingTurn === 'white' ? 'سفید' : 'سیاه';
-      tx.update(ref, {
-        blackUid: user.uid,
-        blackName: joinerName,
-        lobbyState: 'playing',
-        turn: openingTurn,
-        lastActionNote: `${joinerName} به میز پیوست! نوبت مهره ${starterLabel} است.`.slice(0, 140),
-        updatedAt: serverTimestamp(),
-      });
-      return { status: 'joined' as const, roomCode };
-    });
+        const joinerName = sanitizeDisplayName(user.displayName);
+        const openingTurn = Math.random() < 0.5 ? 'white' : 'black';
+        const starterLabel = openingTurn === 'white' ? 'سفید' : 'سیاه';
+        tx.update(ref, {
+          blackUid: user.uid,
+          blackName: joinerName,
+          lobbyState: 'playing',
+          turn: openingTurn,
+          lastActionNote: `${joinerName} به میز پیوست! نوبت مهره ${starterLabel} است.`.slice(0, 140),
+          updatedAt: serverTimestamp(),
+        });
+        return { status: 'joined' as const, roomCode };
+      }),
+      15_000,
+      'FIRESTORE_WRITE_TIMEOUT: Could not reach Cloud Firestore backend.'
+    );
   } catch (error) {
     if (isPermissionDeniedError(error)) {
       return { status: 'full', roomCode };

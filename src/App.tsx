@@ -19,6 +19,7 @@ import {
   ensurePlayerProfile,
   isNativeSignInCancelledError,
   isNativeSignInConfigError,
+  isPlayerProfileSynced,
   joinOnlineRoomByCode,
   signInWithGoogle,
   signInWithGoogleNative,
@@ -183,6 +184,21 @@ export default function App() {
     });
     return unsub;
   }, [bridgeMode]);
+
+  // Retry syncing Firestore player profile once connectivity returns or when entering online views
+  useEffect(() => {
+    if (bridgeMode || !authReady || !user) return;
+    if ((view === 'lobby' || view === 'leaderboard') && !isPlayerProfileSynced(user.uid)) {
+      void ensurePlayerProfile(user).catch(() => {});
+    }
+    const handleOnline = () => {
+      if (!isPlayerProfileSynced(user.uid)) {
+        void ensurePlayerProfile(user).catch(() => {});
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [bridgeMode, authReady, user, view]);
 
   // Listen for Android APK local auth callback & deep links (ir.takhtenard.app://auth#code=... & room invites)
   useEffect(() => {

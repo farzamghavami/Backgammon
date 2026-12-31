@@ -12076,9 +12076,9 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App$1 = registerPlugin("App", { web: () => __vitePreload(() => import("./web-CnDo5S3t.js").then((m) => new m.AppWeb()), []) });
+var App$1 = registerPlugin("App", { web: () => __vitePreload(() => import("./web-fvawoSa-.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-C1FbIF6T.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-C2pq8g2O.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/lucide-react/dist/esm/shared/src/utils.js
 /**
 * @license lucide-react v0.546.0 - ISC
@@ -52273,7 +52273,7 @@ var ProviderId;
 	ProviderId["PHONE"] = "phone";
 })(ProviderId || (ProviderId = {}));
 // node_modules/@capacitor-firebase/authentication/dist/esm/index.js
-var FirebaseAuthentication = registerPlugin("FirebaseAuthentication", { web: () => __vitePreload(() => import("./web-D0kxVtak.js").then((m) => new m.FirebaseAuthenticationWeb()), []) });
+var FirebaseAuthentication = registerPlugin("FirebaseAuthentication", { web: () => __vitePreload(() => import("./web-3tW-H-E1.js").then((m) => new m.FirebaseAuthenticationWeb()), []) });
 var firebase_applet_config_default = {
 	projectId: "lustrous-pen-fv9wh",
 	appId: "1:1091154674132:web:140515e8c409942e75d641",
@@ -53005,6 +53005,7 @@ var auth = createResilientAuth();
 var googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 async function testConnection() {
+	if (typeof navigator !== "undefined" && !navigator.onLine) return;
 	try {
 		await getDocFromServer(Ye(db, "test", "connection"));
 	} catch (error) {
@@ -53111,9 +53112,32 @@ function sanitizePhotoURL(url) {
 	return (url || "").trim().slice(0, 500);
 }
 var inFlightProfileEnsure = /* @__PURE__ */ new Map();
+var syncedProfileUids = /* @__PURE__ */ new Set();
+function isFirestoreOfflineError(error) {
+	const code = typeof error === "object" && error !== null && "code" in error ? String(error.code || "").toLowerCase() : "";
+	const msg = (error instanceof Error ? error.message : String(error || "")).toLowerCase();
+	return code === "unavailable" || code === "deadline-exceeded" || code === "failed-precondition" || msg.includes("client is offline") || msg.includes("could not reach cloud firestore backend") || msg.includes("backend didn't respond") || msg.includes("firestore_write_timeout") || msg.includes("timed out") || msg.includes("failed to fetch") || msg.includes("network error");
+}
+function buildFallbackProfile(user) {
+	return {
+		uid: user.uid,
+		displayName: sanitizeDisplayName(user.displayName),
+		photoURL: sanitizePhotoURL(user.photoURL),
+		rating: 1e3,
+		wins: 0,
+		losses: 0,
+		gamesPlayed: 0,
+		createdAt: /* @__PURE__ */ new Date(),
+		updatedAt: /* @__PURE__ */ new Date()
+	};
+}
+function isPlayerProfileSynced(uid) {
+	return syncedProfileUids.has(uid);
+}
 async function ensurePlayerProfile(user) {
 	const existingPromise = inFlightProfileEnsure.get(user.uid);
 	if (existingPromise) return existingPromise;
+	if (typeof navigator !== "undefined" && !navigator.onLine) return buildFallbackProfile(user);
 	const run = (async () => {
 		const path = `profiles/${user.uid}`;
 		const ref = Ye(db, "profiles", user.uid);
@@ -53121,9 +53145,22 @@ async function ensurePlayerProfile(user) {
 		try {
 			snap = await getDoc(ref);
 		} catch (error) {
-			handleFirestoreError(error, "get", path);
+			if (isFirestoreOfflineError(error)) {
+				if (typeof navigator === "undefined" || navigator.onLine) {
+					await new Promise((resolve) => setTimeout(resolve, 1500));
+					try {
+						snap = await getDoc(ref);
+					} catch (retryErr) {
+						if (isFirestoreOfflineError(retryErr)) return buildFallbackProfile(user);
+						handleFirestoreError(retryErr, "get", path);
+					}
+				} else return buildFallbackProfile(user);
+			} else handleFirestoreError(error, "get", path);
 		}
-		if (snap.exists()) return snap.data();
+		if (snap && snap.exists()) {
+			syncedProfileUids.add(user.uid);
+			return snap.data();
+		}
 		const newProfile = {
 			uid: user.uid,
 			displayName: sanitizeDisplayName(user.displayName),
@@ -53137,15 +53174,20 @@ async function ensurePlayerProfile(user) {
 		};
 		try {
 			await setDoc(ref, newProfile);
+			syncedProfileUids.add(user.uid);
 			return {
 				...newProfile,
 				createdAt: /* @__PURE__ */ new Date(),
 				updatedAt: /* @__PURE__ */ new Date()
 			};
 		} catch (error) {
+			if (isFirestoreOfflineError(error)) return buildFallbackProfile(user);
 			try {
 				const retrySnap = await getDoc(ref);
-				if (retrySnap.exists()) return retrySnap.data();
+				if (retrySnap.exists()) {
+					syncedProfileUids.add(user.uid);
+					return retrySnap.data();
+				}
 			} catch {}
 			handleFirestoreError(error, "create", path);
 		}
@@ -53248,11 +53290,74 @@ function generateRoomCode() {
 	for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * 32)];
 	return code;
 }
+function withTimeout(promise, ms, message) {
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error(message)), ms);
+		promise.then((val) => {
+			clearTimeout(timer);
+			resolve(val);
+		}, (err) => {
+			clearTimeout(timer);
+			reject(err);
+		});
+	});
+}
+function toFirestoreRestValue(val) {
+	if (typeof val === "string") return { stringValue: val };
+	if (typeof val === "boolean") return { booleanValue: val };
+	if (typeof val === "number") return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+	if (Array.isArray(val)) return { arrayValue: { values: val.map((item) => toFirestoreRestValue(item)) } };
+	return { nullValue: null };
+}
+async function createRoomViaRestFallback(user, roomCode, plainFields) {
+	const idToken = await user.getIdToken();
+	const projectId = firebase_applet_config_default.projectId;
+	const databaseId = firebase_applet_config_default.firestoreDatabaseId || "(default)";
+	const docName = `projects/${projectId}/databases/${databaseId}/documents/rooms/${roomCode}`;
+	const fields = {};
+	for (const [key, val] of Object.entries(plainFields)) fields[key] = toFirestoreRestValue(val);
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 1e4);
+	try {
+		const res = await fetch(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents:commit`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${idToken}`,
+				"Content-Type": "application/json"
+			},
+			body: JSON.stringify({ writes: [{
+				update: {
+					name: docName,
+					fields
+				},
+				currentDocument: { exists: false },
+				updateTransforms: [{
+					fieldPath: "createdAt",
+					setToServerValue: "REQUEST_TIME"
+				}, {
+					fieldPath: "updatedAt",
+					setToServerValue: "REQUEST_TIME"
+				}]
+			}] }),
+			signal: controller.signal
+		});
+		if (!res.ok) {
+			let errMsg = `Firestore REST error (${res.status})`;
+			try {
+				const body = await res.json();
+				if (body?.error?.message) errMsg = body.error.message;
+			} catch {}
+			throw new Error(errMsg);
+		}
+	} finally {
+		clearTimeout(timer);
+	}
+}
 async function createOnlineRoom(user, options) {
 	const roomCode = generateRoomCode();
 	const path = `rooms/${roomCode}`;
 	const initial = createInitialMatchState(options.targetScore, options.useDoublingCube, "white");
-	const roomDoc = {
+	const plainRoomFields = {
 		roomCode,
 		isPublic: options.isPublic,
 		lobbyState: options.isPublic ? "public_waiting" : "private_waiting",
@@ -53283,14 +53388,23 @@ async function createOnlineRoom(user, options) {
 		lastRoundPoints: initial.lastRoundPoints,
 		lastWinType: initial.lastWinType,
 		matchWinner: initial.matchWinner,
-		lastActionNote: "اتاق ساخته شد؛ در انتظار پیوستن حریف...",
+		lastActionNote: "اتاق ساخته شد؛ در انتظار پیوستن حریف..."
+	};
+	const roomDoc = {
+		...plainRoomFields,
 		createdAt: serverTimestamp(),
 		updatedAt: serverTimestamp()
 	};
 	try {
-		await setDoc(Ye(db, "rooms", roomCode), roomDoc);
+		await withTimeout(setDoc(Ye(db, "rooms", roomCode), roomDoc), 1e4, "FIRESTORE_WRITE_TIMEOUT: Could not reach Cloud Firestore backend.");
 		return roomCode;
 	} catch (error) {
+		if (isFirestoreOfflineError(error)) try {
+			await createRoomViaRestFallback(user, roomCode, plainRoomFields);
+			return roomCode;
+		} catch (restErr) {
+			handleFirestoreError(restErr, "create", path);
+		}
 		handleFirestoreError(error, "create", path);
 	}
 }
@@ -53308,7 +53422,7 @@ async function joinOnlineRoomByCode(user, rawCode) {
 	const path = `rooms/${roomCode}`;
 	const ref = Ye(db, "rooms", roomCode);
 	try {
-		return await runTransaction(db, async (tx) => {
+		return await withTimeout(runTransaction(db, async (tx) => {
 			const snap = await tx.get(ref);
 			if (!snap.exists()) return {
 				status: "not_found",
@@ -53338,7 +53452,7 @@ async function joinOnlineRoomByCode(user, rawCode) {
 				status: "joined",
 				roomCode
 			};
-		});
+		}), 15e3, "FIRESTORE_WRITE_TIMEOUT: Could not reach Cloud Firestore backend.");
 	} catch (error) {
 		if (isPermissionDeniedError(error)) return {
 			status: "full",
@@ -57745,8 +57859,8 @@ var LeaderboardView = ({ user, authReady, onSignIn }) => {
 				const mine = await getPlayerProfile(user.uid).catch(() => null);
 				setFallbackMyProfile(mine);
 			} else setFallbackMyProfile(null);
-		} catch {
-			setErrorMsg("دریافت جدول رده‌بندی با خطا مواجه شد.");
+		} catch (err) {
+			setErrorMsg(isFirestoreOfflineError(err) ? "اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید." : "دریافت جدول رده‌بندی با خطا مواجه شد.");
 		} finally {
 			setLoading(false);
 		}
@@ -58414,8 +58528,12 @@ var OnlineLobbyView = ({ user, authReady, initialJoinCode = "", initialFeedback 
 				targetScore,
 				useDoublingCube
 			}));
-		} catch {
-			setFeedback("ساخت اتاق با خطا روبه‌رو شد. لطفاً دوباره تلاش کنید.");
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err || "");
+			if (isFirestoreOfflineError(err)) setFeedback("اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید.");
+			else if (msg.includes("Missing or insufficient permissions") || msg.includes("permission-denied")) setFeedback("دسترسی ساخت اتاق تأیید نشد. لطفاً یک بار از حساب کاربری خارج شده و دوباره با گوگل وارد شوید.");
+			else if (msg.includes("Quota exceeded")) setFeedback("سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا دوباره تلاش کنید.");
+			else setFeedback("ساخت اتاق با خطا روبه‌رو شد. لطفاً دوباره تلاش کنید.");
 		} finally {
 			setCreating(false);
 		}
@@ -58434,8 +58552,11 @@ var OnlineLobbyView = ({ user, authReady, initialJoinCode = "", initialFeedback 
 			if (result.status === "joined" || result.status === "rejoined") onEnterRoom(result.roomCode);
 			else if (result.status === "not_found") setFeedback("اتاقی با این کد پیدا نشد یا لغو شده است.");
 			else if (result.status === "full") setFeedback("ظرفیت این اتاق تکمیل شده و بازی آغاز شده است.");
-		} catch {
-			setFeedback("ورود به اتاق انجام نشد. لطفاً مجدداً امتحان کنید.");
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err || "");
+			if (isFirestoreOfflineError(err)) setFeedback("اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید.");
+			else if (msg.includes("Quota exceeded")) setFeedback("سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا دوباره تلاش کنید.");
+			else setFeedback("ورود به اتاق انجام نشد. لطفاً مجدداً امتحان کنید.");
 		} finally {
 			setJoining(false);
 		}
@@ -59113,6 +59234,20 @@ function App() {
 		});
 	}, [bridgeMode]);
 	(0, import_react.useEffect)(() => {
+		if (bridgeMode || !authReady || !user) return;
+		if ((view === "lobby" || view === "leaderboard") && !isPlayerProfileSynced(user.uid)) ensurePlayerProfile(user).catch(() => {});
+		const handleOnline = () => {
+			if (!isPlayerProfileSynced(user.uid)) ensurePlayerProfile(user).catch(() => {});
+		};
+		window.addEventListener("online", handleOnline);
+		return () => window.removeEventListener("online", handleOnline);
+	}, [
+		bridgeMode,
+		authReady,
+		user,
+		view
+	]);
+	(0, import_react.useEffect)(() => {
 		if (bridgeMode || !isNativeApp()) return;
 		let disposed = false;
 		const handleDeepLinkUrl = async (url) => {
@@ -59692,6 +59827,7 @@ var ErrorBoundary = class extends import_react.Component {
 			let friendly = "ارتباط با سرور یا اجرای بازی با مشکل روبه‌رو شد.";
 			if (this.state.message.includes("Missing or insufficient permissions")) friendly = "دسترسی لازم برای این عملیات وجود ندارد. لطفاً دوباره وارد حساب خود شوید.";
 			else if (this.state.message.includes("Quota exceeded")) friendly = "سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا مجدداً تلاش کنید.";
+			else if (this.state.message.includes("client is offline") || this.state.message.includes("Could not reach Cloud Firestore")) friendly = "اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید.";
 			return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "min-h-screen bg-[#18110C] text-[#F5EFE6] flex items-center justify-center p-6",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {

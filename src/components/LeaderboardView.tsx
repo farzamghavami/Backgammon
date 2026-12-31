@@ -4,6 +4,7 @@ import { Award, LogIn, RefreshCw, Trophy } from 'lucide-react';
 import {
   fetchLeaderboard,
   getPlayerProfile,
+  isFirestoreOfflineError,
   syncUnrecordedFinishedMatches,
 } from '../firebase/firebase';
 import { toPersianDigits } from '../game/engine';
@@ -39,8 +40,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       } else {
         setFallbackMyProfile(null);
       }
-    } catch {
-      setErrorMsg('دریافت جدول رده‌بندی با خطا مواجه شد.');
+    } catch (err) {
+      setErrorMsg(
+        isFirestoreOfflineError(err)
+          ? 'اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید.'
+          : 'دریافت جدول رده‌بندی با خطا مواجه شد.'
+      );
     } finally {
       setLoading(false);
     }

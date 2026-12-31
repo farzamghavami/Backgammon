@@ -13,6 +13,7 @@ import {
 import {
   cancelWaitingRoom,
   createOnlineRoom,
+  isFirestoreOfflineError,
   joinOnlineRoomByCode,
   subscribeMyRooms,
   subscribePublicRooms,
@@ -123,8 +124,24 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
         useDoublingCube,
       });
       onEnterRoom(roomCode);
-    } catch {
-      setFeedback('ساخت اتاق با خطا روبه‌رو شد. لطفاً دوباره تلاش کنید.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (isFirestoreOfflineError(err)) {
+        setFeedback(
+          'اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید.'
+        );
+      } else if (
+        msg.includes('Missing or insufficient permissions') ||
+        msg.includes('permission-denied')
+      ) {
+        setFeedback(
+          'دسترسی ساخت اتاق تأیید نشد. لطفاً یک بار از حساب کاربری خارج شده و دوباره با گوگل وارد شوید.'
+        );
+      } else if (msg.includes('Quota exceeded')) {
+        setFeedback('سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا دوباره تلاش کنید.');
+      } else {
+        setFeedback('ساخت اتاق با خطا روبه‌رو شد. لطفاً دوباره تلاش کنید.');
+      }
     } finally {
       setCreating(false);
     }
@@ -148,8 +165,17 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
       } else if (result.status === 'full') {
         setFeedback('ظرفیت این اتاق تکمیل شده و بازی آغاز شده است.');
       }
-    } catch {
-      setFeedback('ورود به اتاق انجام نشد. لطفاً مجدداً امتحان کنید.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (isFirestoreOfflineError(err)) {
+        setFeedback(
+          'اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید.'
+        );
+      } else if (msg.includes('Quota exceeded')) {
+        setFeedback('سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا دوباره تلاش کنید.');
+      } else {
+        setFeedback('ورود به اتاق انجام نشد. لطفاً مجدداً امتحان کنید.');
+      }
     } finally {
       setJoining(false);
     }
