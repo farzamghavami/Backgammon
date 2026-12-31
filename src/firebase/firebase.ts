@@ -73,8 +73,8 @@ function createResilientAuth(): Auth {
   }
 }
 
-export const db = createResilientFirestore();
 export const auth = createResilientAuth();
+export const db = createResilientFirestore();
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -598,9 +598,10 @@ function toFirestoreRestValue(val: unknown): Record<string, unknown> {
 async function createRoomViaRestFallback(
   user: User,
   roomCode: string,
-  plainFields: Record<string, unknown>
+  plainFields: Record<string, unknown>,
+  forceTokenRefresh: boolean = false
 ): Promise<void> {
-  const idToken = await user.getIdToken();
+  const idToken = await user.getIdToken(forceTokenRefresh);
   const projectId = firebaseConfig.projectId;
   const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
   const docName = `projects/${projectId}/databases/${databaseId}/documents/rooms/${roomCode}`;
@@ -655,6 +656,24 @@ async function createRoomViaRestFallback(
   }
 }
 
+export async function getAuthTokenDiagnostics(user: User): Promise<{
+  emailVerified: boolean;
+  provider: string;
+}> {
+  try {
+    const result = await user.getIdTokenResult();
+    return {
+      emailVerified: Boolean(result.claims?.email_verified ?? user.emailVerified),
+      provider: String(result.signInProvider || user.providerData?.[0]?.providerId || 'unknown'),
+    };
+  } catch {
+    return {
+      emailVerified: Boolean(user.emailVerified),
+      provider: String(user.providerData?.[0]?.providerId || 'unknown'),
+    };
+  }
+}
+
 export async function createOnlineRoom(
   user: User,
   options: { isPublic: boolean; targetScore: number; useDoublingCube: boolean }
@@ -703,6 +722,10 @@ export async function createOnlineRoom(
     updatedAt: serverTimestamp(),
   };
 
+  const activeUser = auth.currentUser || user;
+  // Ensure Firebase Auth has an active ID token before initiating the Firestore write
+  await activeUser.getIdToken(false).catch(() => {});
+
   try {
     await withTimeout(
       setDoc(doc(db, 'rooms', roomCode), roomDoc),
@@ -713,10 +736,20 @@ export async function createOnlineRoom(
   } catch (error) {
     if (isFirestoreOfflineError(error)) {
       try {
-        await createRoomViaRestFallback(user, roomCode, plainRoomFields);
+        await createRoomViaRestFallback(activeUser, roomCode, plainRoomFields, false);
         return roomCode;
       } catch (restErr) {
         handleFirestoreError(restErr, OperationType.CREATE, path);
+      }
+    }
+    if (isPermissionDeniedError(error)) {
+      // Force-refresh ID token and retry once via direct authenticated REST commit
+      // in case Firestore's WebChannel stream held a stale/unauthenticated session.
+      try {
+        await createRoomViaRestFallback(activeUser, roomCode, plainRoomFields, true);
+        return roomCode;
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.CREATE, path);
       }
     }
     handleFirestoreError(error, OperationType.CREATE, path);

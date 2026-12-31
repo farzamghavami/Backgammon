@@ -12076,9 +12076,9 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App$1 = registerPlugin("App", { web: () => __vitePreload(() => import("./web-fvawoSa-.js").then((m) => new m.AppWeb()), []) });
+var App$1 = registerPlugin("App", { web: () => __vitePreload(() => import("./web-7bMFFztE.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-C2pq8g2O.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-CrEwGFt4.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/lucide-react/dist/esm/shared/src/utils.js
 /**
 * @license lucide-react v0.546.0 - ISC
@@ -52273,7 +52273,7 @@ var ProviderId;
 	ProviderId["PHONE"] = "phone";
 })(ProviderId || (ProviderId = {}));
 // node_modules/@capacitor-firebase/authentication/dist/esm/index.js
-var FirebaseAuthentication = registerPlugin("FirebaseAuthentication", { web: () => __vitePreload(() => import("./web-3tW-H-E1.js").then((m) => new m.FirebaseAuthenticationWeb()), []) });
+var FirebaseAuthentication = registerPlugin("FirebaseAuthentication", { web: () => __vitePreload(() => import("./web-CCJ1HGp1.js").then((m) => new m.FirebaseAuthenticationWeb()), []) });
 var firebase_applet_config_default = {
 	projectId: "lustrous-pen-fv9wh",
 	appId: "1:1091154674132:web:140515e8c409942e75d641",
@@ -53000,8 +53000,8 @@ function createResilientAuth() {
 		return getAuth(app);
 	}
 }
-var db = createResilientFirestore();
 var auth = createResilientAuth();
+var db = createResilientFirestore();
 var googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 async function testConnection() {
@@ -53309,8 +53309,8 @@ function toFirestoreRestValue(val) {
 	if (Array.isArray(val)) return { arrayValue: { values: val.map((item) => toFirestoreRestValue(item)) } };
 	return { nullValue: null };
 }
-async function createRoomViaRestFallback(user, roomCode, plainFields) {
-	const idToken = await user.getIdToken();
+async function createRoomViaRestFallback(user, roomCode, plainFields, forceTokenRefresh = false) {
+	const idToken = await user.getIdToken(forceTokenRefresh);
 	const projectId = firebase_applet_config_default.projectId;
 	const databaseId = firebase_applet_config_default.firestoreDatabaseId || "(default)";
 	const docName = `projects/${projectId}/databases/${databaseId}/documents/rooms/${roomCode}`;
@@ -53351,6 +53351,20 @@ async function createRoomViaRestFallback(user, roomCode, plainFields) {
 		}
 	} finally {
 		clearTimeout(timer);
+	}
+}
+async function getAuthTokenDiagnostics(user) {
+	try {
+		const result = await user.getIdTokenResult();
+		return {
+			emailVerified: Boolean(result.claims?.email_verified ?? user.emailVerified),
+			provider: String(result.signInProvider || user.providerData?.[0]?.providerId || "unknown")
+		};
+	} catch {
+		return {
+			emailVerified: Boolean(user.emailVerified),
+			provider: String(user.providerData?.[0]?.providerId || "unknown")
+		};
 	}
 }
 async function createOnlineRoom(user, options) {
@@ -53395,15 +53409,23 @@ async function createOnlineRoom(user, options) {
 		createdAt: serverTimestamp(),
 		updatedAt: serverTimestamp()
 	};
+	const activeUser = auth.currentUser || user;
+	await activeUser.getIdToken(false).catch(() => {});
 	try {
 		await withTimeout(setDoc(Ye(db, "rooms", roomCode), roomDoc), 1e4, "FIRESTORE_WRITE_TIMEOUT: Could not reach Cloud Firestore backend.");
 		return roomCode;
 	} catch (error) {
 		if (isFirestoreOfflineError(error)) try {
-			await createRoomViaRestFallback(user, roomCode, plainRoomFields);
+			await createRoomViaRestFallback(activeUser, roomCode, plainRoomFields, false);
 			return roomCode;
 		} catch (restErr) {
 			handleFirestoreError(restErr, "create", path);
+		}
+		if (isPermissionDeniedError(error)) try {
+			await createRoomViaRestFallback(activeUser, roomCode, plainRoomFields, true);
+			return roomCode;
+		} catch (retryErr) {
+			handleFirestoreError(retryErr, "create", path);
 		}
 		handleFirestoreError(error, "create", path);
 	}
@@ -58531,8 +58553,10 @@ var OnlineLobbyView = ({ user, authReady, initialJoinCode = "", initialFeedback 
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err || "");
 			if (isFirestoreOfflineError(err)) setFeedback("اتصال به سرور Firebase برقرار نشد. لطفاً اینترنت یا فیلترشکن خود را بررسی کرده و دوباره تلاش کنید.");
-			else if (msg.includes("Missing or insufficient permissions") || msg.includes("permission-denied")) setFeedback("دسترسی ساخت اتاق تأیید نشد. لطفاً یک بار از حساب کاربری خارج شده و دوباره با گوگل وارد شوید.");
-			else if (msg.includes("Quota exceeded")) setFeedback("سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا دوباره تلاش کنید.");
+			else if (msg.includes("Missing or insufficient permissions") || msg.includes("permission-denied")) {
+				if (!(await getAuthTokenDiagnostics(user)).emailVerified) setFeedback("ایمیل حساب گوگل شما در Firebase تأیید نشده (email_verified=false) است. لطفاً با یک حساب Gmail تأییدشده وارد شوید.");
+				else setFeedback("دسترسی ساخت اتاق تأیید نشد. لطفاً یک بار از حساب کاربری خارج شده و دوباره با گوگل وارد شوید.");
+			} else if (msg.includes("Quota exceeded")) setFeedback("سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا دوباره تلاش کنید.");
 			else setFeedback("ساخت اتاق با خطا روبه‌رو شد. لطفاً دوباره تلاش کنید.");
 		} finally {
 			setCreating(false);

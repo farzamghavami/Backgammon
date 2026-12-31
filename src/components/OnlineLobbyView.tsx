@@ -13,6 +13,7 @@ import {
 import {
   cancelWaitingRoom,
   createOnlineRoom,
+  getAuthTokenDiagnostics,
   isFirestoreOfflineError,
   joinOnlineRoomByCode,
   subscribeMyRooms,
@@ -134,9 +135,16 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
         msg.includes('Missing or insufficient permissions') ||
         msg.includes('permission-denied')
       ) {
-        setFeedback(
-          'دسترسی ساخت اتاق تأیید نشد. لطفاً یک بار از حساب کاربری خارج شده و دوباره با گوگل وارد شوید.'
-        );
+        const diag = await getAuthTokenDiagnostics(user);
+        if (!diag.emailVerified) {
+          setFeedback(
+            'ایمیل حساب گوگل شما در Firebase تأیید نشده (email_verified=false) است. لطفاً با یک حساب Gmail تأییدشده وارد شوید.'
+          );
+        } else {
+          setFeedback(
+            'دسترسی ساخت اتاق تأیید نشد. لطفاً یک بار از حساب کاربری خارج شده و دوباره با گوگل وارد شوید.'
+          );
+        }
       } else if (msg.includes('Quota exceeded')) {
         setFeedback('سهمیه روزانه سرور به پایان رسیده است. لطفاً فردا دوباره تلاش کنید.');
       } else {
